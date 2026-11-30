@@ -4,6 +4,13 @@ const assert=require('node:assert/strict');
 const load=()=>import('../server/src/roll-progress.js');
 const roll=(extra={})=>({id:'roll-1',outcome:'success',progressType:'skill',items:[],effects:[],...extra});
 
+test('histórico da criação registra avanço e restante',async()=>{
+ const {applyRollProgress}=await load();
+ const result=applyRollProgress({creations:[{name:'Rastro marcado',current:5,requirement:40}],rollHistory:[]},roll({outcome:'critical',progressType:'creation',items:[{name:'Rastro marcado',kind:'creation'}]}));
+ assert.equal(result.data.creations[0].current,2);
+ assert.deepEqual(result.data.rollHistory[0].progressNotes,['Rastro marcado: progresso +3 (2 restantes)']);
+});
+
 test('rolagem conclui quest 10 e preserva outras informações',async()=>{
  const {applyRollProgress}=await load();
  const latest={extraInfo:'Texto da outra sessão',quests:[{id:'q1',name:'Controle',value:10,current:9,goal:10}],skills:[],rollHistory:[]};

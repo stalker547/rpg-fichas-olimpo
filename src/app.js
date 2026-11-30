@@ -126,7 +126,7 @@ function openLearningPicker(){
  document.body.append(modal);modal.querySelector('[data-start-learning]:not([disabled]), [data-close-learning]')?.focus();
 }
 function ideaStatusOptions(idea){
- const status=idea.status||'Rascunho',creation=ideaCreation(idea),complete=creationComplete(creation);
+ const status=idea.status||'Rascunho',creation=ideaCreation(idea),complete=creationComplete(creation)||Boolean(idea.creationCompleted);
  let options;
  if(['Rascunho','Pedido para a mestre','Recusada'].includes(status))options=isMaster()?['Rascunho','Pedido para a mestre','Aprovada','Recusada']:['Rascunho','Pedido para a mestre'];
  else if(status==='Aprovada')options=['Aprovada','Em desenvolvimento'];
@@ -146,13 +146,13 @@ document.addEventListener('change',event=>{
  }
  if(input.value!=='Finalizada')return;
  event.stopImmediatePropagation();const creation=ideaCreation(idea);
- if(!creationComplete(creation)){input.value=idea.status||'Rascunho';toast('Criação ainda incompleta','O valor restante precisa chegar a zero.',true);return}
+ if(!(creationComplete(creation)||idea.creationCompleted)){input.value=idea.status||'Rascunho';toast('Criação ainda incompleta','O valor restante precisa chegar a zero.',true);return}
  draft.abilities||=[];
  const type=['passive','active','ultimate'].includes(idea.type)?idea.type:'active';
  const existing=draft.abilities.find(ability=>normalizeName(ability.name)===normalizeName(idea.name));
  if(existing){existing.effect=idea.effect||existing.effect;existing.type=type}
  else draft.abilities.push({name:idea.name||'Nova habilidade',effect:idea.effect||'',level:1,type,useCurrent:0,useGoal:25,successAdjustment:0});
- draft.creations=draft.creations.filter(item=>item!==creation);draft.ideas.splice(index,1);expandedIdeas.clear();
+ draft.creations=(draft.creations||[]).filter(item=>item!==creation);draft.ideas.splice(index,1);expandedIdeas.clear();
  markDirty(`${idea.name||'Habilidade'} finalizada e transferida`);render();toast('Habilidade finalizada','Adicionada em Habilidades. Você já pode iniciar outro aprendizado.');
 },true);
 document.addEventListener('click',event=>{
@@ -363,7 +363,7 @@ function renderSheet(){
  const gods=visibleGodNames.sort((a,b)=>a.localeCompare(b,'pt-BR',{sensitivity:'base'})).map(k=>{const v=n(draft.gods?.[k]),bonus=godEquipmentBonus(k),total=v+bonus,hasBase=Object.prototype.hasOwnProperty.call(draft.gods||{},k);return `<div class="stat attribute-stat god-stat ${bonus?'boosted':''} ${canGrantPoints?'':'locked-stat'}"><div class="god-head"><label>${esc(k)}</label>${canGrantPoints&&hasBase?`<div class="god-actions"><button type="button" class="ghost small-btn" data-edit-god="${esc(k)}" aria-label="Editar ${esc(k)}">Editar</button><button type="button" class="danger-link small-btn" data-remove-god="${esc(k)}" aria-label="Remover ${esc(k)}">Remover</button></div>`:''}</div><div class="attribute-total">${total}${bonus?` <small>(${bonus>=0?'+':''}${bonus})</small>`:''}</div><span>Afinidade base${hasBase?'':' · sem relação cadastrada'}${canGrantPoints?'':' · somente mestre'}</span><input ${canGrantPoints&&hasBase?`data-god="${esc(k)}"`:'readonly aria-readonly="true"'} type="number" value="${v}"></div>`}).join('');
  return section('Ficha','Atributos, perícias, progressos e relações numéricas.',playerTxtPasteBlocked()?'':`<button class="primary" id="open-import">${isMaster()?'Colar ficha TXT':'Colar minha ficha TXT'}</button>`)+`<div class="grid">
  ${canGrantPoints?`<div class="card span-12"><h3>Colar ficha TXT do jogador</h3><label class="remember-login"><input id="block-player-txt" type="checkbox" ${draft.txtPasteBlocked?'checked':''}><span>Bloquear esta opção para o jogador deste personagem</span></label></div>`:''}
- <div class="card span-4"><h3>Dados gerais</h3><div class="form-grid">${field('Nível','profile.level','number')}${field('XP','profile.xp','number')}${field('Bônus divino','profile.divineBonus','number')}<div class="field"><label class="solos-label"><span>Solos</span><span class="shared-label">Por jogador</span></label><input data-shared="solos" type="number" min="0" value="${sharedSolos()}"></div>${field('Corrente','profile.current','text',true)}</div>${healthPanel()}</div>
+ <div class="card span-4"><h3>Dados gerais</h3><div class="form-grid">${field('Nível','profile.level','number')}${field('XP','profile.xp','number')}${field('Corrente','profile.current','text',true)}</div>${healthPanel()}</div>
  <div class="card span-8"><div class="ability-head"><h3>Atributos</h3>${pointPool('attributes')}</div><div class="stat-grid">${attrs}</div></div>
  <div class="card span-12"><div class="ability-head"><h3>Perícias</h3><div class="skill-point-pools">${pointPool('skills')}${pointPool('newSkills')}</div></div><table class="data-table skills-table"><thead><tr><th>Nome</th><th>Valor</th><th>Bônus</th><th></th></tr></thead><tbody>${rows(draft.skills||[],'skills')}</tbody></table><div class="row-actions"><button class="ghost small-btn" data-add="skills">＋ Adicionar perícia</button></div></div>
  <div class="card span-6"><h3>Aprendendo</h3><table class="data-table"><thead><tr><th>Nome</th><th>Atual</th><th>Meta</th><th></th></tr></thead><tbody>${rows(draft.learning||[],'learning')}</tbody></table><div class="row-actions"><button class="ghost small-btn" data-add="learning">＋ Adicionar</button></div></div>
@@ -556,7 +556,7 @@ async function registerOnlineRoll(roll,outcome){
     for(const group of ['skills','quests','learning','creations','abilities','rollHistory'])draft[group]=clone(saved[group]||[]);
     // Preserve the draft's version so a later manual save can merge unrelated changes.
    }else{draft=clone(saved);clean()}
-   if(outcome==='failure')restoreRollSelection(selected);else clearRollSelectionAfterSuccess();
+   clearRollSelectionAfterSuccess();
    const success=outcome!=='failure',label=outcome==='critical'?'Crítico':success?'Sucesso':'Fracasso',advanced=result.advanced||[],failures=result.failures||[];
    const shownFailures=failures.filter(detail=>!/(?:—\s*)?(?:sucessos|falhas)\s+\d+\/\d+$/i.test(detail));lastRollResult={die:label,modifier:roll.modifier,total:label,success,critical:outcome==='critical',advanced,failures:shownFailures};render();
    toast('Rolagem salva',advanced.length?`Progresso: ${advanced.join(', ')}.`:shownFailures.length?shownFailures.join(', '):'Resultado registrado na ficha.');
@@ -573,7 +573,7 @@ function registerRollResult(){
  if(typeof db!=='undefined'&&db?.online&&window.rpg.registerRoll){void registerOnlineRoll(roll,outcome);return}
  const progressedAbilityKeys=new Set(roll.selected.filter(item=>item.ability).map(item=>item.key));
  for(const skill of roll.selected){
-  if(skill.creation){const index=n(skill.key.split(':')[1]),creation=draft.creations[index],before=Math.max(0,n(creation.current));if(before<=0)continue;const amount=critical?3:success?2:1,after=Math.max(0,before-amount);creation.current=after;creation.progressMode='countdown';creation.initialized=true;(success?advanced:failures).push(`${creation.name||`Criação ${index+1}`} −${before-after}`);continue}
+  if(skill.creation){const index=n(skill.key.split(':')[1]),creation=draft.creations[index],before=Math.max(0,n(creation.current));if(before<=0)continue;const amount=critical?3:success?2:1,after=Math.max(0,before-amount),gain=before-after;creation.current=after;creation.progressMode='countdown';creation.initialized=true;(success?advanced:failures).push(`${creation.name||`Criação ${index+1}`} −${gain}`);progressNotes.push(`${creation.name||`Criação ${index+1}`}: progresso +${gain} (${after} restante${after===1?'':'s'})`);continue}
   if(skill.ability){const index=n(skill.key.split(':')[1]),ability=draft.abilities[index],amount=success?2:1;if(globalThis.RpgProgression?.abilityAtMax(ability)){advanced.push(`${ability.name||`Habilidade ${index+1}`} já está no nível máximo`);continue}ability.useGoal=globalThis.RpgProgression?.abilityUseGoal(n(ability.level)||1)||Math.max(1,n(ability.useGoal)||25);ability.useCurrent=Math.max(0,n(ability.useCurrent))+amount;advanced.push(`${ability.name||`Habilidade ${index+1}`} +${amount}`);continue}
   if(skill.temporary){const amount=success?2:1,item={id:uid(),name:skill.name,current:Math.min(10,amount),goal:10};draft.learning||=[];draft.learning.push(item);advanced.push(`${skill.name} começou a aprender (${item.current}/10)`);continue}
   if(skill.learning){const index=n(skill.key.split(':')[1]),item=draft.learning[index];if(!item)continue;const goal=Math.max(1,n(item.goal)||10),amount=success?2:1;item.goal=goal;item.current=Math.min(goal,Math.max(0,n(item.current))+amount);if(item.current>=goal)completedLearning.push(item);advanced.push(`${item.name||'Perícia'} ${item.current>=goal?'aprendida':`${item.current}/${goal}`}`);continue}
@@ -590,7 +590,7 @@ function registerRollResult(){
  }
  for(const item of [...new Set(completedLearning)]){const index=draft.learning.indexOf(item);if(index<0)continue;if(!(draft.skills||[]).some(skill=>normalizeName(skill.name)===normalizeName(item.name))){draft.skills||=[];draft.skills.push({id:uid(),name:item.name||'Nova perícia',value:1,bonus:0,successCount:0,failureCount:0})}draft.learning.splice(index,1)}
  globalThis.RpgProgression?.startSkillQuests(draft);
- if(success)clearRollSelectionAfterSuccess();else restoreRollSelection(roll.selected);
+ clearRollSelectionAfterSuccess();
  draft.rollHistory ||= [];draft.rollHistory.unshift({id:`roll-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,at:new Date().toISOString(),userName:typeof db!=='undefined'?db.sessionUser?.name||'':'',progressType:rollProgressType,formula:roll.formula,attribute:roll.attribute||'',attributeValue:n(roll.attributeValue),items:roll.selected.map(item=>({name:item.name||'',kind:item.creation?'creation':item.ability?'ability':item.quest?'quest':item.learning?'learning':item.temporary?'temporary':'skill'})),effects:(roll.effects||[]).map(item=>item.name||''),outcome,successTarget:n(roll.successTarget)||50,progressNotes});if(draft.rollHistory.length>200)draft.rollHistory.length=200;
  markDirty(creationMode?`${critical?'Crítico':'Criação atualizada'}: ${[...advanced,...failures].join(', ')}`:success?`Sucesso na rolagem: ${advanced.join(', ')||'sem progresso selecionado'}`:`Falha registrada: ${failures.join(', ')||'sem progresso selecionado'}`);
  const resultLabel=critical?'Crítico':success?'Sucesso':'Fracasso',shownFailures=failures.filter(detail=>!/(?:—\s*)?(?:sucessos|falhas)\s+\d+\/\d+$/i.test(detail));lastRollResult={die:resultLabel,modifier:roll.modifier,total:resultLabel,success,critical,advanced,failures:shownFailures};render();const detail=creationMode?[...advanced,...shownFailures].join(', '):advanced.length?`Progresso: ${advanced.join(', ')}.`:shownFailures.length?`Falha acumulada em: ${shownFailures.join(', ')}.`:'Resultado registrado na ficha.';toast(resultLabel,detail)
