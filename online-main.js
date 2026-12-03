@@ -35,7 +35,7 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
   if(!fs.existsSync(file))return;
   const defaults=require('./sheet-defaults-file').normalizeSheetDefaults(JSON.parse(fs.readFileSync(file,'utf8')));
   const settings=data.settings||{};
-  if(settings?.localSheetDefaultsImported20261108)return;
+  if(settings.localSheetDefaultsImported20261108)return;
   data.settings=await s.client.settings({...settings,newSheetDefaults:{attributes:defaults.attributes,newSkills:defaults.newSkills},defaultGods:defaults.gods,localSheetDefaultsImported20261108:true});
  }
  async function importLocalAttributeHelp(s,data){
@@ -77,7 +77,7 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
  handle('auth:choose-background',async event=>{const s=session(event),chosen=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'Imagem',extensions:['png','jpg','jpeg','webp','gif']}]});if(chosen.canceled)return null;const source=chosen.filePaths[0],mime=mimeOf(source);if(!mime)throw new Error('Formato de imagem não permitido.');const user=await s.client.uploadBackground(fs.readFileSync(source),mime);return saveAppearance(s,user)});
  handle('auth:remove-background',async event=>{const s=session(event),user=await s.client.removeBackground();return saveAppearance(s,user)});
  handle('db:load',event=>load(session(event)));
- handle('db:register-roll',async(event,characterId,roll)=>{const s=session(event),result=await s.client.registerRoll(characterId,roll),saved=s.client.characterFromRow(result.character);s.snapshot={...s.snapshot,characters:[...(s.snapshot?.characters||[]).filter(item=>item.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))};s.versions||=new Map();s.versions.set(`${saved.id}:${saved._remoteVersion}`,structuredClone(saved));return {db:structuredClone(s.snapshot),advanced:result.advanced,failures:result.failures,duplicate:result.duplicate}});
+ handle('db:register-roll',async(event,characterId,roll)=>{const s=session(event),result=await s.client.registerRoll(characterId,roll);return {db:await load(s),advanced:result.advanced,failures:result.failures,duplicate:result.duplicate}});
  handle('db:dismiss-point-grants',async(event,characterId,noticeIds)=>{const s=session(event);await s.client.request(`/characters/${encodeURIComponent(characterId)}/point-grant-notices`,'DELETE',{ids:noticeIds});return load(s)});
  handle('auth:create-user',async(event,data)=>{const s=session(event);await s.client.createUser(data);return load(s)});
  handle('auth:assign-character',async(event,id,owner)=>{const s=session(event);await s.client.assign(id,owner);return load(s)});
@@ -99,7 +99,7 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
   fs.writeFileSync(pendingFile,JSON.stringify({savedAt:new Date().toISOString(),character,settings}),'utf8');
   let before=s.versions?.get(`${character.id}:${character._remoteVersion}`)||s.snapshot?.characters.find(c=>c.id===character.id),changes,row;
   for(let attempt=0;attempt<3;attempt++){
-   if(attempt>0&&character._remoteVersion&&before){const latest=await s.client.character(character.id);if(latest._remoteVersion!==character._remoteVersion)character=mergeCharacter(before,character,latest,{preferRemote:s.client.user.role==='player'?['receptacleCapacity']:[]});before=latest}
+   if(character._remoteVersion&&before){const latest=await s.client.character(character.id);if(latest._remoteVersion!==character._remoteVersion){character=mergeCharacter(before,character,latest,{preferRemote:s.client.user.role==='player'?['receptacleCapacity']:[]});before=latest}}
    changes=changesBetween(before,character);
    character.history=structuredClone(before?.history||character.history||[]);if(changes.length)character.history.unshift({id:require('node:crypto').randomUUID(),at:new Date().toISOString(),note:character.changeNote||'Alteração manual',changes,userName:s.client.user.name,userId:s.client.user.id,userRole:s.client.user.role});
    if(character._remoteVersion)await uploadPaths(s,character.id,character);

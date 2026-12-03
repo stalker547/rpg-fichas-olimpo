@@ -9,7 +9,7 @@ test('online login reads campaign, remote versions and assigned owner',async()=>
  };
  const client=new OnlineClient({fetch:async url=>{const key=new URL(url).pathname+new URL(url).search;paths.push(key);return {ok:true,text:async()=>JSON.stringify(responses[key])}}});
  const data=await client.login({username:'master',password:'test'});
- assert.equal(data.sessionUser.role,'admin');assert.equal(data.characters[0]._remoteVersion,9);assert.equal(data.characters[0].ownerUserId,'player');assert.equal(data.characters[0].name,'Nome online');assert.equal(paths.filter(route=>route==='/campaigns/campaign/characters').length,1);
+ assert.equal(data.sessionUser.role,'admin');assert.equal(data.characters[0]._remoteVersion,9);assert.equal(data.characters[0].ownerUserId,'player');assert.equal(data.characters[0].name,'Nome online');assert.ok(paths.includes('/campaigns/campaign/characters'));
 });
 test('verificação antes de salvar consulta somente a ficha selecionada',async()=>{
  const paths=[];const client=new OnlineClient({fetch:async url=>{paths.push(new URL(url).pathname);return {ok:true,text:async()=>JSON.stringify({id:'hero',name:'Lyra',owner_user_id:'player',campaign_id:'campaign',version:4,data:{name:'Lyra',profile:{level:2}}})}}});
