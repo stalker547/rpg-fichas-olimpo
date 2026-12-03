@@ -28,39 +28,39 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
   socket.onmessage=event=>{try{const data=JSON.parse(event.data);if(data.type!=='connected')notify(s)}catch{}};
   socket.onerror=reconnect;socket.onclose=()=>{if(s.socket===socket)s.socket=null;reconnect()};
  }
- async function load(s){const data=await s.client.load(),remote=s.client.user.appearance||{};s.appearance=withLocalPresets(s,Object.keys(remote).length?remote:s.appearance||{});data.sessionUser.appearance=s.appearance;s.snapshot=data;s.versions||=new Map();for(const c of data.characters)s.versions.set(`${c.id}:${c._remoteVersion}`,structuredClone(c));while(s.versions.size>100)s.versions.delete(s.versions.keys().next().value);return data}
- async function importLocalSheetDefaults(s){
+ async function load(s,data){data||=await s.client.load();const remote=s.client.user.appearance||{};s.appearance=withLocalPresets(s,Object.keys(remote).length?remote:s.appearance||{});data.sessionUser.appearance=s.appearance;s.snapshot=data;s.versions||=new Map();for(const c of data.characters)s.versions.set(`${c.id}:${c._remoteVersion}`,structuredClone(c));while(s.versions.size>100)s.versions.delete(s.versions.keys().next().value);return data}
+ async function importLocalSheetDefaults(s,data){
   if(s.client.user.role!=='admin')return;
   const file=path.join(__dirname,'assets','default-sheet-migration.json');
   if(!fs.existsSync(file))return;
   const defaults=require('./sheet-defaults-file').normalizeSheetDefaults(JSON.parse(fs.readFileSync(file,'utf8')));
-  const current=await s.client.load();
-  if(current.settings?.localSheetDefaultsImported20261108)return;
-  await s.client.settings({...current.settings,newSheetDefaults:{attributes:defaults.attributes,newSkills:defaults.newSkills},defaultGods:defaults.gods,localSheetDefaultsImported20261108:true});
+  const settings=data.settings||{};
+  if(settings?.localSheetDefaultsImported20261108)return;
+  data.settings=await s.client.settings({...settings,newSheetDefaults:{attributes:defaults.attributes,newSkills:defaults.newSkills},defaultGods:defaults.gods,localSheetDefaultsImported20261108:true});
  }
- async function importLocalAttributeHelp(s){
+ async function importLocalAttributeHelp(s,data){
   if(s.client.user.role!=='admin')return;
   const file=path.join(__dirname,'assets','attribute-help-migration.json');
   if(!fs.existsSync(file))return;
-  const current=await s.client.load(),settings=current.settings||{};
+  const settings=data.settings||{};
   if(settings.localAttributeHelpImported20261122)return;
   const localHelp=JSON.parse(fs.readFileSync(file,'utf8'));
   const attributeHelp=require('./attribute-help-migration').mergeAttributeHelp(settings,localHelp);
-  await s.client.settings({...settings,attributeHelp,localAttributeHelpImported20261122:true});
+  data.settings=await s.client.settings({...settings,attributeHelp,localAttributeHelpImported20261122:true});
  }
  handle('auth:status',()=>({hasUsers:true,online:true}));
  handle('auth:setup',()=>{throw new Error('A instalação online já está configurada. Entre com sua conta da campanha.')});
  handle('auth:login',async(event,data)=>{
   stop(sessions.get(event.sender.id));sessions.delete(event.sender.id);
-  const client=new OnlineClient({fetch:(...args)=>globalThis.fetch(...args),fallbackFetch:(...args)=>net.fetch(...args)});await client.login(data);
+  const client=new OnlineClient({fetch:(...args)=>globalThis.fetch(...args),fallbackFetch:(...args)=>net.fetch(...args)}),initial=await client.login(data);
   const preferenceFile=path.join(DATA_ROOT,`appearance-${client.user.id}.json`);let appearance={};try{appearance=JSON.parse(fs.readFileSync(preferenceFile,'utf8'))}catch{}
   if(Object.keys(client.user.appearance||{}).length)appearance=client.user.appearance;const s={client,sender:event.sender,preferenceFile,presetsFile:path.join(DATA_ROOT,`appearance-presets-${client.user.id}.json`),appearance};sessions.set(event.sender.id,s);
   event.sender.once('destroyed',()=>{stop(s);sessions.delete(event.sender.id)});
   connect(s);
-  try{await importLocalSheetDefaults(s)}catch(error){console.error('Não foi possível importar a ficha padrão local para a VPS:',error.message)}
-  try{await importLocalAttributeHelp(s)}catch(error){console.error('Não foi possível importar as informações dos atributos para a VPS:',error.message)}
+  try{await importLocalSheetDefaults(s,initial)}catch(error){console.error('Não foi possível importar a ficha padrão local para a VPS:',error.message)}
+  try{await importLocalAttributeHelp(s,initial)}catch(error){console.error('Não foi possível importar as informações dos atributos para a VPS:',error.message)}
   s.timer=setInterval(async()=>{if(s.polling||s.closed)return;s.polling=true;try{const latest=await client.load();const signature=JSON.stringify([latest.characters,latest.settings,latest.users]);if(s.signature&&signature!==s.signature)notify(s);s.signature=signature}catch(error){if(!s.sender.isDestroyed())s.sender.send('online:status',{connected:false,message:error.message})}finally{s.polling=false}},30000);
-  s.timer.unref();return load(s);
+  s.timer.unref();return load(s,initial);
  });
  handle('auth:logout',event=>{stop(sessions.get(event.sender.id));sessions.delete(event.sender.id);return true});
  handle('auth:change-password',(event,data)=>session(event).client.request('/me/password','PUT',data));
@@ -77,7 +77,7 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
  handle('auth:choose-background',async event=>{const s=session(event),chosen=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'Imagem',extensions:['png','jpg','jpeg','webp','gif']}]});if(chosen.canceled)return null;const source=chosen.filePaths[0],mime=mimeOf(source);if(!mime)throw new Error('Formato de imagem não permitido.');const user=await s.client.uploadBackground(fs.readFileSync(source),mime);return saveAppearance(s,user)});
  handle('auth:remove-background',async event=>{const s=session(event),user=await s.client.removeBackground();return saveAppearance(s,user)});
  handle('db:load',event=>load(session(event)));
- handle('db:register-roll',async(event,characterId,roll)=>{const s=session(event),result=await s.client.registerRoll(characterId,roll);return {db:await load(s),advanced:result.advanced,failures:result.failures,duplicate:result.duplicate}});
+ handle('db:register-roll',async(event,characterId,roll)=>{const s=session(event),result=await s.client.registerRoll(characterId,roll),saved=s.client.characterFromRow(result.character);s.snapshot={...s.snapshot,characters:[...(s.snapshot?.characters||[]).filter(item=>item.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))};s.versions||=new Map();s.versions.set(`${saved.id}:${saved._remoteVersion}`,structuredClone(saved));return {db:structuredClone(s.snapshot),advanced:result.advanced,failures:result.failures,duplicate:result.duplicate}});
  handle('db:dismiss-point-grants',async(event,characterId,noticeIds)=>{const s=session(event);await s.client.request(`/characters/${encodeURIComponent(characterId)}/point-grant-notices`,'DELETE',{ids:noticeIds});return load(s)});
  handle('auth:create-user',async(event,data)=>{const s=session(event);await s.client.createUser(data);return load(s)});
  handle('auth:assign-character',async(event,id,owner)=>{const s=session(event);await s.client.assign(id,owner);return load(s)});
@@ -99,7 +99,7 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
   fs.writeFileSync(pendingFile,JSON.stringify({savedAt:new Date().toISOString(),character,settings}),'utf8');
   let before=s.versions?.get(`${character.id}:${character._remoteVersion}`)||s.snapshot?.characters.find(c=>c.id===character.id),changes,row;
   for(let attempt=0;attempt<3;attempt++){
-   if(character._remoteVersion&&before){const latest=await s.client.character(character.id);if(latest._remoteVersion!==character._remoteVersion){character=mergeCharacter(before,character,latest,{preferRemote:s.client.user.role==='player'?['receptacleCapacity']:[]});before=latest}}
+   if(attempt>0&&character._remoteVersion&&before){const latest=await s.client.character(character.id);if(latest._remoteVersion!==character._remoteVersion)character=mergeCharacter(before,character,latest,{preferRemote:s.client.user.role==='player'?['receptacleCapacity']:[]});before=latest}
    changes=changesBetween(before,character);
    character.history=structuredClone(before?.history||character.history||[]);if(changes.length)character.history.unshift({id:require('node:crypto').randomUUID(),at:new Date().toISOString(),note:character.changeNote||'Alteração manual',changes,userName:s.client.user.name,userId:s.client.user.id,userRole:s.client.user.role});
    if(character._remoteVersion)await uploadPaths(s,character.id,character);
