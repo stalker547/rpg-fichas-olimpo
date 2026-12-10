@@ -10,10 +10,10 @@ test('jogador pode acrescentar um modelo salvo no catálogo',()=>{
  assert.equal(playerMaySaveReceptacles([], [item],catalog),true);
 });
 
-test('jogador não pode editar, apagar ou criar um modelo manual',()=>{
+test('jogador pode apagar o próprio receptáculo, mas não editar efeito nem criar modelo manual',()=>{
  const item={id:'item-1',name:'Receptáculo de Destreza',slot:1,effects:model.effects,equipped:false};
  assert.equal(playerMaySaveReceptacles([item],[{...item,effects:[{...model.effects[0],bonus:50}]}],catalog),false);
- assert.equal(playerMaySaveReceptacles([item],[],catalog),false);
+ assert.equal(playerMaySaveReceptacles([item],[],catalog),true);
  assert.equal(playerMaySaveReceptacles([], [{...item,name:'Inventado'}],catalog),false);
 });
 
@@ -27,7 +27,7 @@ test('jogador pode consumir um receptáculo equipado de afinidade',()=>{
  const item={id:'god-1',name:'Dionísio',equipped:true,effects:[{attribute:'Dionísio',targetType:'god',bonus:10}]};
  const other={id:'other-1',name:'Outro',equipped:false,effects:model.effects};
  assert.equal(playerMaySaveReceptacles([item,other],[other],catalog,{consume:true}),true);
- assert.equal(playerMaySaveReceptacles([item,other],[other],catalog),false);
+ assert.equal(playerMaySaveReceptacles([item,other],[other],catalog),true);
 });
 
 test('jogador não pode consumir item guardado nem apagar dois itens',()=>{

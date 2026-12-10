@@ -29,15 +29,36 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
   socket.onerror=reconnect;socket.onclose=()=>{if(s.socket===socket)s.socket=null;reconnect()};
  }
  async function load(s,data){data||=await s.client.load();const remote=s.client.user.appearance||{};s.appearance=withLocalPresets(s,Object.keys(remote).length?remote:s.appearance||{});data.sessionUser.appearance=s.appearance;s.snapshot=data;s.versions||=new Map();for(const c of data.characters)s.versions.set(`${c.id}:${c._remoteVersion}`,structuredClone(c));while(s.versions.size>100)s.versions.delete(s.versions.keys().next().value);return data}
+ async function importLocalSheetDefaults(s,data){
+  if(s.client.user.role!=='admin')return;
+  const file=path.join(__dirname,'assets','default-sheet-migration.json');
+  if(!fs.existsSync(file))return;
+  const defaults=require('./sheet-defaults-file').normalizeSheetDefaults(JSON.parse(fs.readFileSync(file,'utf8')));
+  const settings=data.settings||{};
+  if(settings.localSheetDefaultsImported20261108)return;
+  data.settings=await s.client.settings({...settings,newSheetDefaults:{attributes:defaults.attributes,newSkills:defaults.newSkills},defaultGods:defaults.gods,localSheetDefaultsImported20261108:true});
+ }
+ async function importLocalAttributeHelp(s,data){
+  if(s.client.user.role!=='admin')return;
+  const file=path.join(__dirname,'assets','attribute-help-migration.json');
+  if(!fs.existsSync(file))return;
+  const settings=data.settings||{};
+  if(settings.localAttributeHelpImported20261122)return;
+  const localHelp=JSON.parse(fs.readFileSync(file,'utf8'));
+  const attributeHelp=require('./attribute-help-migration').mergeAttributeHelp(settings,localHelp);
+  data.settings=await s.client.settings({...settings,attributeHelp,localAttributeHelpImported20261122:true});
+ }
  handle('auth:status',()=>({hasUsers:true,online:true}));
  handle('auth:setup',()=>{throw new Error('A instalação online já está configurada. Entre com sua conta da campanha.')});
  handle('auth:login',async(event,data)=>{
   stop(sessions.get(event.sender.id));sessions.delete(event.sender.id);
-  const client=new OnlineClient({fetch:(...args)=>net.fetch(...args),fallbackFetch:(...args)=>globalThis.fetch(...args)}),initial=await client.login(data);
+  const client=new OnlineClient({fetch:(...args)=>globalThis.fetch(...args),fallbackFetch:(...args)=>net.fetch(...args)}),initial=await client.login(data);
   const preferenceFile=path.join(DATA_ROOT,`appearance-${client.user.id}.json`);let appearance={};try{appearance=JSON.parse(fs.readFileSync(preferenceFile,'utf8'))}catch{}
   if(Object.keys(client.user.appearance||{}).length)appearance=client.user.appearance;const s={client,sender:event.sender,preferenceFile,presetsFile:path.join(DATA_ROOT,`appearance-presets-${client.user.id}.json`),appearance};sessions.set(event.sender.id,s);
   event.sender.once('destroyed',()=>{stop(s);sessions.delete(event.sender.id)});
   connect(s);
+  try{await importLocalSheetDefaults(s,initial)}catch(error){console.error('Não foi possível importar a ficha padrão local para a VPS:',error.message)}
+  try{await importLocalAttributeHelp(s,initial)}catch(error){console.error('Não foi possível importar as informações dos atributos para a VPS:',error.message)}
   s.timer=setInterval(async()=>{if(s.polling||s.closed)return;s.polling=true;try{const latest=await client.load();const signature=JSON.stringify([latest.characters,latest.settings,latest.users]);if(s.signature&&signature!==s.signature)notify(s);s.signature=signature}catch(error){if(!s.sender.isDestroyed())s.sender.send('online:status',{connected:false,message:error.message})}finally{s.polling=false}},30000);
   s.timer.unref();return load(s,initial);
  });
@@ -56,7 +77,7 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
  handle('auth:choose-background',async event=>{const s=session(event),chosen=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'Imagem',extensions:['png','jpg','jpeg','webp','gif']}]});if(chosen.canceled)return null;const source=chosen.filePaths[0],mime=mimeOf(source);if(!mime)throw new Error('Formato de imagem não permitido.');const user=await s.client.uploadBackground(fs.readFileSync(source),mime);return saveAppearance(s,user)});
  handle('auth:remove-background',async event=>{const s=session(event),user=await s.client.removeBackground();return saveAppearance(s,user)});
  handle('db:load',event=>load(session(event)));
- handle('db:register-roll',async(event,characterId,roll)=>{const s=session(event),result=await s.client.registerRoll(characterId,roll),saved=s.client.characterFromRow(result.character);s.snapshot={...s.snapshot,characters:[...(s.snapshot?.characters||[]).filter(item=>item.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))};s.versions||=new Map();s.versions.set(`${saved.id}:${saved._remoteVersion}`,structuredClone(saved));return {db:structuredClone(s.snapshot),advanced:result.advanced,failures:result.failures,duplicate:result.duplicate}});
+ handle('db:register-roll',async(event,characterId,roll)=>{const s=session(event),result=await s.client.registerRoll(characterId,roll);return {db:await load(s),advanced:result.advanced,failures:result.failures,duplicate:result.duplicate}});
  handle('db:dismiss-point-grants',async(event,characterId,noticeIds)=>{const s=session(event);await s.client.request(`/characters/${encodeURIComponent(characterId)}/point-grant-notices`,'DELETE',{ids:noticeIds});return load(s)});
  handle('auth:create-user',async(event,data)=>{const s=session(event);await s.client.createUser(data);return load(s)});
  handle('auth:assign-character',async(event,id,owner)=>{const s=session(event);await s.client.assign(id,owner);return load(s)});
@@ -78,16 +99,20 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
   fs.writeFileSync(pendingFile,JSON.stringify({savedAt:new Date().toISOString(),character,settings}),'utf8');
   let before=s.versions?.get(`${character.id}:${character._remoteVersion}`)||s.snapshot?.characters.find(c=>c.id===character.id),changes,row;
   for(let attempt=0;attempt<3;attempt++){
-   if(attempt>0&&character._remoteVersion&&before){const latest=await s.client.character(character.id);if(latest._remoteVersion!==character._remoteVersion)character=mergeCharacter(before,character,latest,{preferRemote:s.client.user.role==='player'?['receptacleCapacity']:[]});before=latest}
+   if(character._remoteVersion&&before){const latest=await s.client.character(character.id);if(latest._remoteVersion!==character._remoteVersion){character=mergeCharacter(before,character,latest,{preferRemote:s.client.user.role==='player'?['receptacleCapacity']:[]});before=latest}}
    changes=changesBetween(before,character);
    character.history=structuredClone(before?.history||character.history||[]);if(changes.length)character.history.unshift({id:require('node:crypto').randomUUID(),at:new Date().toISOString(),note:character.changeNote||'Alteração manual',changes,userName:s.client.user.name,userId:s.client.user.id,userRole:s.client.user.role});
    if(character._remoteVersion)await uploadPaths(s,character.id,character);
    try{row=await s.client.save(character);break}catch(error){if(error.status!==409||attempt===2||!character._remoteVersion)throw error}
   }
-  if(!character._remoteVersion){character.id=row.id;character._remoteVersion=row.version;await uploadPaths(s,row.id,character);await s.client.save(character)}
-  if(s.client.user.role==='admin'&&settings&&JSON.stringify(settings)!==JSON.stringify(s.snapshot?.settings))await s.client.settings(settings);
-  if(s.client.user.role==='player'&&settings){const id=s.client.user.id,amount=Number(settings.solosByUser?.[id])||0;if(amount!==(Number(s.snapshot?.settings?.solosByUser?.[id])||0))await s.client.request(`/campaigns/${s.client.campaign.id}/solos`,'PATCH',{amount})}
-  const db=await load(s);fs.unlinkSync(pendingFile);return {db,changes,characterId:row.id};
+  if(!character._remoteVersion){character.id=row.id;character._remoteVersion=row.version;await uploadPaths(s,row.id,character);row=await s.client.save(character)}
+  let nextSettings=s.snapshot?.settings||{};
+  if(s.client.user.role==='admin'&&settings&&JSON.stringify(settings)!==JSON.stringify(nextSettings))nextSettings=await s.client.settings(settings);
+  if(s.client.user.role==='player'&&settings){const id=s.client.user.id,amount=Number(settings.solosByUser?.[id])||0;if(amount!==(Number(nextSettings.solosByUser?.[id])||0)){await s.client.request(`/campaigns/${s.client.campaign.id}/solos`,'PATCH',{amount});nextSettings={...nextSettings,solosByUser:{...nextSettings.solosByUser,[id]:amount}}}}
+  const saved=s.client.characterFromRow(row);
+  s.snapshot={...s.snapshot,characters:[...(s.snapshot?.characters||[]).filter(item=>item.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')),settings:nextSettings,npcs:s.client.user.role==='admin'?(nextSettings.npcs||[]):s.snapshot?.npcs||[]};
+  s.versions||=new Map();s.versions.set(`${saved.id}:${saved._remoteVersion}`,structuredClone(saved));
+  fs.unlinkSync(pendingFile);return {db:structuredClone(s.snapshot),changes,characterId:row.id};
  });
  handle('db:delete-character',async(event,id)=>{const s=session(event);await s.client.request(`/characters/${id}`,'DELETE');return load(s)});
  handle('db:export-backup',async event=>{const s=session(event);if(s.client.user.role!=='admin')throw new Error('Somente a mestre pode criar backups.');const backup=await s.client.backup(),result=await dialog.showSaveDialog({defaultPath:`Backup RPG Fichas ${new Date().toISOString().slice(0,10)}.rpgbackup`,filters:[{name:'Backup RPG Fichas',extensions:['rpgbackup']}]});if(result.canceled)return false;fs.writeFileSync(result.filePath,JSON.stringify(backup),'utf8');return true});
@@ -144,7 +169,7 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
  });
  for(const [channel,remove]of [['db:save-npc',false],['db:delete-npc',true]])handle(channel,async(event,value)=>{const s=session(event),db=await load(s);const npcs=db.npcs.filter(npc=>npc.id!==(remove?value:value.id));if(!remove)npcs.push(value);await s.client.settings({...db.settings,npcs});return load(s)});
  handle('media:choose',async(event,key)=>{const s=session(event),character=s.snapshot.characters.find(c=>key===c.id||key.startsWith(c.id+'-'));if(!character)throw new Error('Salve a ficha antes de adicionar imagens.');const chosen=await dialog.showOpenDialog({properties:['openFile','multiSelections'],filters:[{name:'Imagens',extensions:['png','jpg','jpeg','webp','gif']}]});if(chosen.canceled)return [];return Promise.all(chosen.filePaths.map(async file=>({id:require('node:crypto').randomUUID(),name:path.basename(file),path:await s.client.upload(character.id,fs.readFileSync(file),path.basename(file),mimeOf(file)),addedAt:new Date().toISOString()})))});
- handle('media:data-url',async(event,file)=>{const s=session(event);if(file==='/me/background'||/^\/media\/[a-f0-9-]+$/i.test(file)){const response=await net.fetch(s.client.baseUrl+file,{headers:{Authorization:`Bearer ${s.client.token}`}});if(!response.ok)return '';return `data:${response.headers.get('content-type')};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`}const resolved=path.resolve(file);if(resolved!==s.appearance?.backgroundPath&&!resolved.startsWith(path.resolve(MEDIA_ROOT)+path.sep))return '';try{return `data:${mimeOf(file)||'image/png'};base64,${fs.readFileSync(resolved).toString('base64')}`}catch{return ''}});
+ handle('media:data-url',async(event,file)=>{const s=session(event);if(file==='/me/background'||/^\/media\/[a-f0-9-]+$/i.test(file))return s.client.imageDataUrl(file);const resolved=path.resolve(file);if(resolved!==s.appearance?.backgroundPath&&!resolved.startsWith(path.resolve(MEDIA_ROOT)+path.sep))return '';try{return `data:${mimeOf(file)||'image/png'};base64,${fs.readFileSync(resolved).toString('base64')}`}catch{return ''}});
  handle('media:copy-image',async(event,file)=>{const s=session(event);let buffer;if(/^\/media\/[a-f0-9-]+$/i.test(file)){const response=await net.fetch(s.client.baseUrl+file,{headers:{Authorization:`Bearer ${s.client.token}`}});if(!response.ok)throw new Error('Não foi possível baixar esta imagem.');buffer=Buffer.from(await response.arrayBuffer())}else{const resolved=path.resolve(file);if(!resolved.startsWith(path.resolve(MEDIA_ROOT)+path.sep))throw new Error('Esta imagem não pertence ao aplicativo.');buffer=fs.readFileSync(resolved)}const image=nativeImage.createFromBuffer(buffer);if(image.isEmpty())throw new Error('Não foi possível ler esta imagem.');clipboard.writeImage(image);return true});
  handle('ocr:abilities',async(event,id)=>{const s=session(event);if(!s.snapshot.characters.some(c=>c.id===id))throw new Error('Ficha indisponível.');const chosen=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'Tabela',extensions:['png','jpg','jpeg','webp','bmp']}]});if(chosen.canceled)return {canceled:true,abilities:[]};const source=chosen.filePaths[0],abilities=await readAbilityTable(source,{langPath:unpackedPath(path.join('assets','ocr')),gzip:false,cachePath:path.join(DATA_ROOT,'ocr-cache'),workerPath:unpackedPath(path.join('node_modules','tesseract.js','src','worker-script','node','index.js'))});const mime=mimeOf(source);return {canceled:false,filePath:source,abilities,media:mime?{id:require('node:crypto').randomUUID(),name:path.basename(source),path:await s.client.upload(id,fs.readFileSync(source),path.basename(source),mime),addedAt:new Date().toISOString()}:undefined}});
  handle('file:export-text',async(event,character,text,name)=>{const s=session(event);if(!s.snapshot.characters.some(c=>c.id===character.id))throw new Error('Ficha indisponível.');const result=await dialog.showSaveDialog({defaultPath:`${String(name||character.name).replace(/[<>:"/\\|?*]/g,'_')}.txt`,filters:[{name:'Texto',extensions:['txt']}]});if(result.canceled)return false;fs.writeFileSync(result.filePath,text,'utf8');return true});

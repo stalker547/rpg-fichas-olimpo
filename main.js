@@ -636,6 +636,7 @@ ipcMain.handle('db:save-character', (event, character, settings) => {
   if(user.role!=='admin'&&before&&String(character.tableId||'')!==String(before.tableId||''))throw new Error('Somente a mestre pode alterar a mesa do personagem.');
   if(user.role!=='admin'&&Boolean(character.archived)!==Boolean(before?.archived))throw new Error('Apenas a mestre pode engavetar ou restaurar fichas.');
   if(user.role!=='admin'&&before&&Boolean(character.txtPasteBlocked)!==Boolean(before.txtPasteBlocked))throw new Error('Somente a mestre pode bloquear ou liberar Colar TXT.');
+  if(user.role!=='admin'&&before&&!require('./server/src/receptacle-access.cjs').playerMaySaveReceptacles(before.receptacles,character.receptacles,db.settings.receptacleCatalog,{consume:character.changeSource==='receptacle-consume'}))throw new Error('Somente a mestre pode editar receptáculos; jogadores podem adicionar modelos do catálogo ou consumir um receptáculo equipado.');
   character.ownerUserId=user.role==='admin'?(character.ownerUserId||user.id):user.id;
   const solosOwnerId=character.ownerUserId||user.id;
   db.settings.solosByUser||={};

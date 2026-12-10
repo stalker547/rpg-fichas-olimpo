@@ -9,6 +9,7 @@ import pg from 'pg';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import receptacleAccess from './receptacle-access.cjs';
 import {applyRollProgress} from './roll-progress.js';
 import {hidePlayerDrafts,preservePlayerDrafts} from './idea-visibility.js';
 import {isAuthorizedPromotion} from './quest-promotion.js';
@@ -199,6 +200,10 @@ app.put('/characters/:id',{preHandler:authenticate},async(request,reply)=>{
  if(user.role==='player'&&txtImport&&character.data.txtPasteBlocked)return reply.code(403).send({error:'A mestre bloqueou Colar TXT para esta ficha.'});
  if(!same(character.data.profile?.recognized,data.profile?.recognized)&&!['Sim','Não'].includes(data.profile?.recognized))return reply.code(400).send({error:'Reconhecido deve ser Sim ou Não.'});
  if(!same(character.data.attributes,data.attributes)||!same(character.data.receptacles,data.receptacles)||!same(character.data.receptacleCapacity,data.receptacleCapacity)){const error=globalThis.RpgRules.validateEquipment(data);if(error)return reply.code(400).send({error})}
+ if(user.role==='player'&&!same(character.data.receptacles,data.receptacles)){
+  const settings=(await pool.query('SELECT data FROM campaign_settings WHERE campaign_id=$1',[character.campaign_id])).rows[0]?.data||{};
+  if(!receptacleAccess.playerMaySaveReceptacles(character.data.receptacles,data.receptacles,settings.receptacleCatalog,{consume:source==='receptacle-consume'}))return reply.code(403).send({error:'Somente a mestre pode editar receptáculos; jogadores podem adicionar modelos do catálogo ou consumir um receptáculo equipado.'});
+ }
  if(user.role==='player'){const field=protectedPlayerChange(character.data,data,{txtImport,source});if(field)return reply.code(403).send({error:`Somente a mestre pode alterar ${field}.`})}
  const changes=scoreChanges(character.data,data),summary=pointSummary(user,character,changes,source);
  const notices=Array.isArray(character.data.pointGrantNotices)?character.data.pointGrantNotices:[];

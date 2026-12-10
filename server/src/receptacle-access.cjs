@@ -9,7 +9,7 @@ function playerMaySaveReceptacles(before,after,catalog,{consume=false}={}){
   for(const item of previous){const index=current.findIndex((candidate,i)=>!matchingIndexes.has(i)&&same(fixedFields(item),fixedFields(candidate)));if(index<0)removed.push(item);else matchingIndexes.add(index)}
   if(removed.length!==1||matchingIndexes.size!==current.length)return false;
   const item=removed[0],effects=item.effects?.length?item.effects:[{targetType:item.targetType,bonus:item.bonus}];
-  if(chaos(item))return true;
+  if(!consume||chaos(item))return true;
   return Boolean(consume&&item.equipped&&(['Quest','Receptáculo de Quest'].includes(item.name)||effects.some(effect=>['god','skillPoints','questProgress','godChoice','maternalPassive'].includes(effect.targetType)&&Number(effect.bonus)>0)));
  }
  if(previous.some((item,index)=>!same(fixedFields(item),fixedFields(current[index]||{}))))return false;

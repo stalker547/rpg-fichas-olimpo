@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('rpg', {
   saveCharacter: (character, settings) => ipcRenderer.invoke('db:save-character', character, settings),
   dismissPointGrants: (characterId, noticeIds) => ipcRenderer.invoke('db:dismiss-point-grants', characterId, noticeIds),
   registerRoll: (characterId, roll) => ipcRenderer.invoke('db:register-roll', characterId, roll),
+  dismissPointGrants: (characterId, noticeIds) => ipcRenderer.invoke('db:dismiss-point-grants', characterId, noticeIds),
   deleteCharacter: id => ipcRenderer.invoke('db:delete-character', id),
   exportBackup: () => ipcRenderer.invoke('db:export-backup'),
   restoreBackup: () => ipcRenderer.invoke('db:restore-backup'),
