@@ -25,22 +25,23 @@ contextBridge.exposeInMainWorld('rpg', {
   assignCharacter: (characterId, ownerUserId) => ipcRenderer.invoke('auth:assign-character', characterId, ownerUserId),
   deleteUser: userId => ipcRenderer.invoke('auth:delete-user', userId),
   load: () => ipcRenderer.invoke('db:load'),
+  reloadApp: () => ipcRenderer.invoke('app:reload-view'),
   updateAttributes: names => ipcRenderer.invoke('db:update-attributes', names),
+  updateAttributeHelp: help => ipcRenderer.invoke('db:update-attribute-help', help),
+  updateDefaultGods: gods => ipcRenderer.invoke('db:update-default-gods', gods),
+  updateNewSheetDefaults: defaults => ipcRenderer.invoke('db:update-new-sheet-defaults', defaults),
   updateSkillCatalog: skills => ipcRenderer.invoke('db:update-skill-catalog', skills),
+  updateReceptacleCatalog: folders => ipcRenderer.invoke('db:update-receptacle-catalog', folders),
   addCharacterSkill: (characterId, skill) => ipcRenderer.invoke('db:add-character-skill', characterId, skill),
   updateTables: tables => ipcRenderer.invoke('db:update-tables', tables),
   saveCharacter: (character, settings) => ipcRenderer.invoke('db:save-character', character, settings),
+  dismissPointGrants: (characterId, noticeIds) => ipcRenderer.invoke('db:dismiss-point-grants', characterId, noticeIds),
   registerRoll: (characterId, roll) => ipcRenderer.invoke('db:register-roll', characterId, roll),
   deleteCharacter: id => ipcRenderer.invoke('db:delete-character', id),
   exportBackup: () => ipcRenderer.invoke('db:export-backup'),
   restoreBackup: () => ipcRenderer.invoke('db:restore-backup'),
   checkForUpdates: () => ipcRenderer.invoke('app:check-updates'),
   setPendingChanges: pending => ipcRenderer.send('app:pending-changes', Boolean(pending)),
-  onSaveBeforeClose: callback => ipcRenderer.on('app:save-before-close', async (event, requestId) => {
-    let saved = false;
-    try { saved = Boolean(await callback()); } catch (error) { console.error('Falha ao salvar antes de fechar:', error); }
-    ipcRenderer.send('app:save-before-close-result', requestId, saved);
-  }),
   onUpdateStatus: callback => { const listener=(event,status)=>callback(status);ipcRenderer.on('app:update-status',listener);return ()=>ipcRenderer.removeListener('app:update-status',listener); },
   saveNpc: npc => ipcRenderer.invoke('db:save-npc', npc),
   deleteNpc: id => ipcRenderer.invoke('db:delete-npc', id),
@@ -49,5 +50,8 @@ contextBridge.exposeInMainWorld('rpg', {
   readAbilityImage: characterId => ipcRenderer.invoke('ocr:abilities', characterId),
   imageDataUrl: filePath => ipcRenderer.invoke('media:data-url', filePath),
   exportText: (character, text, fileName) => ipcRenderer.invoke('file:export-text', character, text, fileName),
+  exportReceptacleCatalog: data => ipcRenderer.invoke('file:export-receptacle-catalog', data),
+  exportSheetDefaults: defaults => ipcRenderer.invoke('file:export-sheet-defaults', defaults),
+  importSheetDefaults: () => ipcRenderer.invoke('file:import-sheet-defaults'),
   openDataFolder: () => ipcRenderer.invoke('data:open-folder')
 });

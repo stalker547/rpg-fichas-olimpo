@@ -20,6 +20,9 @@ const sessions = new Map();
 // Builds instaladas sempre usam a VPS, mesmo que recebam --local por engano.
 const LOCAL_MODE = !app.isPackaged && process.argv.includes('--local');
 let manualUpdateRequested = false, manualUpdateErrorReported = false;
+function logLocalAuth(stage, detail) {
+  if (LOCAL_MODE) console.log(`[login local] ${new Date().toLocaleString('pt-BR')} | ${stage}${detail ? ` | ${detail}` : ''}`);
+}
 
 function credentialsFile(){return path.join(app.getPath('userData'),'remembered-login.json')}
 function loadRememberedCredentials(){
@@ -55,7 +58,7 @@ function visibleDb(db,user) {
   delete settings.solos;
   const characters=user.role==='admin'?(db.characters||[]):(db.characters||[]).filter(character=>character.ownerUserId===user.id&&!character.archived);
   const npcs=user.role==='admin'?(db.npcs||[]):[];
-  return { settings, characters, npcs, sessionUser:publicUser(user), users:user.role==='admin'?(db.settings.authUsers||[]).map(publicUser):[] };
+  return { settings, characters, npcs, localMode:LOCAL_MODE, sessionUser:publicUser(user), users:user.role==='admin'?(db.settings.authUsers||[]).map(publicUser):[] };
 }
 function ownedCharacterForKey(db,user,key) {
   const value=String(key||''),characters=user.role==='admin'?(db.characters||[]):(db.characters||[]).filter(character=>character.ownerUserId===user.id);
@@ -135,7 +138,7 @@ function readDb() {
     if (!Number.isFinite(Number(character.profile.healthCurrent))) { character.profile.healthCurrent=character.profile.healthMax; cleaned=true; }
     if (Number(character.profile.healthCurrent)<0 || Number(character.profile.healthCurrent)>Number(character.profile.healthMax)) { character.profile.healthCurrent=Math.max(0,Math.min(Number(character.profile.healthMax),Number(character.profile.healthCurrent))); cleaned=true; }
     character.attributes ||= {};
-    if(Object.prototype.hasOwnProperty.call(character.attributes,'Velocidade')&&!Object.prototype.hasOwnProperty.call(character.attributes,'Carisma')){character.attributes.Carisma=character.attributes.Velocidade;delete character.attributes.Velocidade;cleaned=true;}
+    if(db.settings.attributeNames.includes('Carisma')&&Object.prototype.hasOwnProperty.call(character.attributes,'Velocidade')&&!Object.prototype.hasOwnProperty.call(character.attributes,'Carisma')){character.attributes.Carisma=character.attributes.Velocidade;delete character.attributes.Velocidade;cleaned=true;}
     for(const attribute of db.settings.attributeNames)if(!Object.prototype.hasOwnProperty.call(character.attributes,attribute)){character.attributes[attribute]=1;cleaned=true;}
     if (!character.pointPools) { character.pointPools = { attributes:0, skills:0, newSkills:0 }; cleaned = true; }
     if (!Number.isFinite(Number(character.pointPools.attributes))) { character.pointPools.attributes = 0; cleaned = true; }
@@ -185,7 +188,7 @@ function readDb() {
       if(god&&item.attribute!==god){item.attribute=god;cleaned=true;}
       if(god&&/^Receptáculo \d+$/i.test(item.name||'')){item.name=`Receptáculo de ${god}`;cleaned=true;}
       if(!Array.isArray(item.effects)||!item.effects.length){item.effects=[{attribute:item.attribute||db.settings.attributeNames[0],targetType:item.targetType||'attribute',bonus:Number(item.bonus)||0}];cleaned=true;}
-      for(const effect of item.effects){if(effect.attribute==='Velocidade'){effect.attribute='Carisma';cleaned=true;}}
+      for(const effect of item.effects){if(effect.attribute==='Velocidade'&&db.settings.attributeNames.includes('Carisma')&&!db.settings.attributeNames.includes('Velocidade')){effect.attribute='Carisma';cleaned=true;}}
     }
     if (!Array.isArray(character.milestones)) { character.milestones = []; cleaned = true; }
     if (!Array.isArray(character.companions)) { character.companions = []; cleaned = true; }
@@ -239,6 +242,20 @@ function readDb() {
       }
       if (normalized === 'moedas') { delete character.attributes[key]; cleaned = true; }
     }
+  }
+  // Repair saves made while the old migration still forced Velocidade back to Carisma.
+  if(db.settings.attributeNames.includes('Velocidade')&&!db.settings.attributeNames.includes('Carisma')){
+    const repair=item=>{
+      if(!item||typeof item!=='object')return;
+      if(item.attribute==='Carisma'&&(!item.targetType||item.targetType==='attribute')){item.attribute='Velocidade';cleaned=true;}
+      for(const effect of item.effects||[])if(effect.attribute==='Carisma'&&(!effect.targetType||effect.targetType==='attribute')){effect.attribute='Velocidade';cleaned=true;}
+      if(item.name==='Carisma'||item.name==='Receptáculo de Carisma'){item.name=item.name.replace('Carisma','Velocidade');cleaned=true;}
+      if(typeof item.detail==='string'&&item.detail.includes('Carisma')){item.detail=item.detail.replaceAll('Carisma','Velocidade');cleaned=true;}
+    };
+    for(const character of db.characters||[])for(const item of character.receptacles||[])repair(item);
+    const catalog=db.settings.receptacleCatalog;
+    for(const group of catalog?.builtinGroups||[])for(const item of group.items||[])repair(item);
+    for(const item of catalog?.items||[])repair(item);
   }
   const users=db.settings.authUsers||[],admin=users.find(user=>user.role==='admin');
   if(admin) for(const character of db.characters||[]) if(!character.ownerUserId){character.ownerUserId=admin.id;cleaned=true;}
@@ -322,31 +339,20 @@ function createWindow() {
     icon: path.join(APP_ROOT, 'assets', 'app-icon.ico'),
     webPreferences: { preload: path.join(APP_ROOT, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
-  let pendingChanges = false, closingApproved = false, closePromptOpen = false, savingBeforeClose = false;
+  if (LOCAL_MODE && typeof win.webContents.on === 'function') {
+    win.webContents.on('console-message', (...args) => {
+      const details = args[1] && typeof args[1] === 'object' ? args[1] : { level: args[1], message: args[2], lineNumber: args[3], sourceId: args[4] };
+      if (details.level === 'error' || details.level === 3) logLocalAuth('Erro na tela', `${details.message} (${details.sourceId || 'app'}:${details.lineNumber || '?'})`);
+    });
+    win.webContents.on('render-process-gone', (event, details) => logLocalAuth('Tela encerrada', details.reason));
+    win.webContents.on('did-fail-load', (event, code, description) => logLocalAuth('Falha ao carregar tela', `${code}: ${description}`));
+  }
+  let pendingChanges = false, closingApproved = false, closePromptOpen = false;
   const onPendingChanges = (event, pending) => {
     if (event.sender === win.webContents) pendingChanges = Boolean(pending);
   };
   ipcMain.on('app:pending-changes', onPendingChanges);
   win.on('closed', () => ipcMain.removeListener('app:pending-changes', onPendingChanges));
-  function requestSaveBeforeClose() {
-    return new Promise(resolve => {
-      const requestId = crypto.randomUUID();
-      let finished = false;
-      const finish = saved => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        ipcMain.removeListener('app:save-before-close-result', onResult);
-        resolve(Boolean(saved));
-      };
-      const onResult = (event, id, saved) => {
-        if (event.sender === win.webContents && id === requestId) finish(saved);
-      };
-      ipcMain.on('app:save-before-close-result', onResult);
-      const timer = setTimeout(() => finish(false), 25000);
-      win.webContents.send('app:save-before-close', requestId);
-    });
-  }
   function showClosePrompt() {
     if (win.isDestroyed() || closePromptOpen) return;
     closePromptOpen = true;
@@ -373,16 +379,7 @@ function createWindow() {
   win.on('close', event => {
     if (!pendingChanges || closingApproved) return;
     event.preventDefault();
-    if (closePromptOpen || savingBeforeClose) return;
-    savingBeforeClose = true;
-    requestSaveBeforeClose().then(() => {
-      savingBeforeClose = false;
-      if (win.isDestroyed()) return;
-      if (!pendingChanges) {
-        closingApproved = true;
-        win.close();
-      } else showClosePrompt();
-    });
+    showClosePrompt();
   });
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(APP_ROOT, 'src', 'index.html'));
@@ -429,7 +426,16 @@ ipcMain.handle('app:check-updates',async event=>{if(!app.isPackaged){setTimeout(
 ipcMain.handle('auth:remembered-login',()=>loadRememberedCredentials());
 ipcMain.handle('auth:save-remembered-login',(event,data)=>saveRememberedCredentials(data));
 
-ipcMain.handle('auth:status', () => ({ hasUsers:(readDb().settings.authUsers||[]).length>0, online:false, local:true }));
+ipcMain.handle('auth:status', () => {
+  try {
+    const hasUsers=(readDb().settings.authUsers||[]).length>0;
+    logLocalAuth('Banco local carregado', `contas cadastradas: ${hasUsers ? 'sim' : 'não'}`);
+    return { hasUsers, online:false, local:true };
+  } catch (error) {
+    logLocalAuth('Erro ao abrir banco local', error.message);
+    throw error;
+  }
+});
 ipcMain.handle('auth:setup', (event, data) => {
   const db=readDb();if((db.settings.authUsers||[]).length)throw new Error('A conta da mestre já foi criada.');
   const username=normalizeUsername(data.username),password=String(data.password||'');
@@ -439,11 +445,21 @@ ipcMain.handle('auth:setup', (event, data) => {
   db.settings.authUsers=[user];for(const character of db.characters||[])character.ownerUserId=user.id;writeDb(db);sessions.set(event.sender.id,user.id);return visibleDb(db,user);
 });
 ipcMain.handle('auth:login', (event, data) => {
-  const db=readDb(),username=normalizeUsername(data.username),user=(db.settings.authUsers||[]).find(item=>item.username===username);
-  if(!user||!passwordMatches(data.password,user))throw new Error('Usuário ou senha incorretos.');
-  sessions.set(event.sender.id,user.id);return visibleDb(db,user);
+  const username=normalizeUsername(data?.username);
+  try {
+    const db=readDb(),user=(db.settings.authUsers||[]).find(item=>item.username===username);
+    if(!user){logLocalAuth('Login recusado', `usuário ${username || '(vazio)'} não cadastrado neste banco`);throw new Error('Usuário ou senha incorretos.');}
+    if(!passwordMatches(data?.password,user)){logLocalAuth('Login recusado', `senha incorreta para ${username}`);throw new Error('Usuário ou senha incorretos.');}
+    sessions.set(event.sender.id,user.id);
+    logLocalAuth('Login aceito', `usuário ${username}`);
+    return visibleDb(db,user);
+  } catch (error) {
+    if(error.message!=='Usuário ou senha incorretos.')logLocalAuth('Erro durante login', error.message);
+    throw error;
+  }
 });
 ipcMain.handle('auth:logout', event => { sessions.delete(event.sender.id);return true; });
+ipcMain.handle('app:reload-view', event => {const sender=event.sender;setImmediate(()=>{if(!sender.isDestroyed())sender.reload()});return true});
 ipcMain.handle('auth:change-password', (event, data) => {const db=readDb(),user=sessionUser(event,db),current=String(data?.currentPassword||''),next=String(data?.newPassword||'');if(!passwordMatches(current,user))throw new Error('A senha atual está incorreta.');if(next.length<4)throw new Error('A nova senha precisa ter pelo menos 4 caracteres.');const record=passwordRecord(next);user.passwordSalt=record.salt;user.passwordHash=record.hash;writeDb(db);return true;});
 ipcMain.handle('auth:update-appearance', (event, appearance) => {
   const db=readDb(),user=sessionUser(event,db),colors=['bg','bg2','panel','panel2','sidebar','input','line','accent','accent2','text','muted','gold','danger','toast','toastError','dirtyBar','notification'],next={...(user.appearance||{})};
@@ -503,25 +519,96 @@ ipcMain.handle('auth:delete-user', (event, userId) => {
   db.settings.authUsers=(db.settings.authUsers||[]).filter(user=>user.id!==userId);for(const character of db.characters||[])if(character.ownerUserId===userId)character.ownerUserId=admin.id;if(db.settings.solosByUser)delete db.settings.solosByUser[userId];writeDb(db);return visibleDb(db,admin);
 });
 ipcMain.handle('db:load', event => {const db=readDb(),user=sessionUser(event,db);return visibleDb(db,user);});
+if(LOCAL_MODE)ipcMain.handle('db:restore-backup',async event=>{
+  const db=readDb(),admin=sessionUser(event,db,true);
+  const selected=await dialog.showOpenDialog({title:'Abrir backup da VPS somente no modo local',defaultPath:path.join(app.getPath('documents'),'RPG Fichas Backups','olimpo-migration-2026-12-02'),properties:['openFile'],filters:[{name:'Backup PostgreSQL da VPS',extensions:['dump']}]});
+  if(selected.canceled)return null;
+  const dumpFile=selected.filePaths[0],archive=path.join(path.dirname(dumpFile),'media.tar.gz');
+  if(!fs.existsSync(archive))throw new Error('media.tar.gz não foi encontrado na mesma pasta do dump.');
+  const script=path.join(APP_ROOT,'scripts','convert-vps-backup.py'),stamp=new Date().toISOString().replace(/[:.]/g,'-'),mediaFolder=path.join(MEDIA_ROOT,`VPS-Backup-${stamp}`),convertedFile=path.join(DATA_ROOT,`vps-import-${stamp}.json`);
+  await new Promise((resolve,reject)=>require('child_process').execFile('py',['-3',script,dumpFile,archive,mediaFolder,convertedFile],{windowsHide:true,timeout:180000,maxBuffer:1024*1024},(error,stdout,stderr)=>error?reject(new Error(`Não foi possível converter o backup: ${stderr.trim()||error.message}. Instale Python 3 e pgdumplib neste PC.`)):resolve(stdout)));
+  const imported=JSON.parse(fs.readFileSync(convertedFile,'utf8'));
+  if(imported.format!=='rpg-fichas-vps-local-import'||!Array.isArray(imported.characters)||!imported.characters.length||!Array.isArray(imported.npcs)||imported.mediaMissing)throw new Error('O backup não foi importado porque faltam fichas ou imagens. O banco local continua intacto.');
+  const previous=path.join(DATA_ROOT,`rpg-fichas-before-vps-import-${stamp}.db`);
+  await storage.db.backup(previous);
+  db.settings={...db.settings,...imported.settings,authUsers:db.settings.authUsers};
+  db.characters=imported.characters.map(character=>({...character,ownerUserId:admin.id}));
+  db.npcs=imported.npcs;
+  writeDb(db);
+  return visibleDb(db,admin);
+});
+ipcMain.handle('db:dismiss-point-grants', (event, characterId, noticeIds) => {
+ const db=readDb(),user=sessionUser(event,db),character=db.characters.find(item=>item.id===characterId);
+ if(!character||user.role!=='admin'&&character.ownerUserId!==user.id)throw new Error('Sem acesso à ficha.');
+ const ids=new Set(Array.isArray(noticeIds)?noticeIds.filter(id=>typeof id==='string'):[]);
+ character.pointGrantNotices=(character.pointGrantNotices||[]).filter(notice=>!ids.has(notice.id));
+ writeDb(db);return visibleDb(db,user);
+});
 ipcMain.handle('db:update-attributes', (event, names) => {
   const db=readDb(),admin=sessionUser(event,db,true),before=Array.isArray(db.settings.attributeNames)?db.settings.attributeNames:[];
   const next=(Array.isArray(names)?names:[]).map(value=>String(value||'').trim()).filter(Boolean);
   if(!next.length)throw new Error('Cadastre pelo menos um atributo.');
   if(new Set(next.map(normalizeUsername)).size!==next.length)throw new Error('Não pode haver atributos com o mesmo nome.');
+  const renamed=new Map(before.map((name,index)=>[normalizeUsername(name),next[index]]).filter(([key,name])=>key&&name));
+  const renameEffect=effect=>{if(effect&&(!effect.targetType||effect.targetType==='attribute'))effect.attribute=renamed.get(normalizeUsername(effect.attribute))||effect.attribute;};
+  const renameModel=item=>{
+    if(!item||typeof item!=='object')return;
+    const oldAttribute=item.attribute;
+    if(!item.targetType||item.targetType==='attribute')item.attribute=renamed.get(normalizeUsername(oldAttribute))||oldAttribute;
+    const previousEffects=(item.effects||[]).map(effect=>effect.attribute);
+    for(const effect of item.effects||[])renameEffect(effect);
+    const replacement=renamed.get(normalizeUsername(item.name));
+    if(replacement)item.name=replacement;
+    else for(const oldName of before){const oldLabel=`Receptáculo de ${oldName}`;if(normalizeUsername(item.name)===normalizeUsername(oldLabel)&&renamed.get(normalizeUsername(oldName)))item.name=`Receptáculo de ${renamed.get(normalizeUsername(oldName))}`;}
+    if(previousEffects.some((attribute,index)=>attribute!==item.effects[index].attribute)&&typeof item.detail==='string')item.detail=item.effects.map(effect=>`${effect.targetType==='god'?'Afinidade com ':''}${effect.attribute} +${Number(effect.bonus)||0}`).join(' · ');
+  };
   for(const character of db.characters||[]){
     const old=character.attributes||{},updated={};
     next.forEach((name,index)=>{const oldName=before[index];updated[name]=Object.prototype.hasOwnProperty.call(old,oldName)?Number(old[oldName])||1:Object.prototype.hasOwnProperty.call(old,name)?Number(old[name])||1:1});
     character.attributes=updated;
-    for(const item of character.receptacles||[])for(const effect of item.effects||[])if(effect.targetType!=='god'){const effectIndex=before.findIndex(name=>normalizeUsername(name)===normalizeUsername(effect.attribute));if(effectIndex>=0&&next[effectIndex])effect.attribute=next[effectIndex];}
+    for(const item of character.receptacles||[])renameModel(item);
     character.updatedAt=new Date().toISOString();
   }
+  const catalog=db.settings.receptacleCatalog;
+  if(catalog){for(const group of catalog.builtinGroups||[])for(const item of group.items||[])renameModel(item);for(const item of catalog.items||[])renameModel(item);}
+  const help=db.settings.attributeHelp||{};
+  db.settings.attributeHelp=Object.fromEntries(next.map((name,index)=>[name,help[before[index]]||help[name]||'']).filter(([,value])=>value));
   db.settings.attributeNames=next;writeDb(db);return visibleDb(db,admin);
+});
+ipcMain.handle('db:update-attribute-help', (event, help) => {
+  const db=readDb(),admin=sessionUser(event,db,true),names=db.settings.attributeNames||[];
+  if(!help||typeof help!=='object'||Array.isArray(help))throw new Error('Informações de atributos inválidas.');
+  db.settings.attributeHelp=Object.fromEntries(names.map(name=>[name,String(help[name]||'').trim()]));
+  if(Object.values(db.settings.attributeHelp).some(value=>value.length>20000))throw new Error('Texto de atributo muito longo.');
+  writeDb(db);return visibleDb(db,admin);
+});
+ipcMain.handle('db:update-default-gods', (event, gods) => {
+  const db=readDb(),admin=sessionUser(event,db,true);
+  const entries=Object.entries(gods||{}).map(([name,value])=>[String(name).trim(),Number(value)]);
+  if(entries.length>100||entries.some(([name,value])=>!name||name.length>80||!Number.isFinite(value))||new Set(entries.map(([name])=>normalizeUsername(name))).size!==entries.length)throw new Error('Informe nomes de deuses únicos e afinidades numéricas.');
+  db.settings.defaultGods=Object.fromEntries(entries);
+  writeDb(db);
+  return visibleDb(db,admin);
+});
+ipcMain.handle('db:update-new-sheet-defaults', (event, defaults) => {
+  const db=readDb(),admin=sessionUser(event,db,true);
+  const attributes=Number(defaults?.attributes),newSkills=Number(defaults?.newSkills);
+  const entries=Object.entries(defaults?.gods||{}).map(([name,value])=>[String(name).trim(),Number(value)]);
+  if(!Number.isSafeInteger(attributes)||attributes<0||attributes>1000||!Number.isSafeInteger(newSkills)||newSkills<0||newSkills>1000)throw new Error('Informe pontos iniciais entre 0 e 1000.');
+  if(entries.length>100||entries.some(([name,value])=>!name||name.length>80||!Number.isFinite(value))||new Set(entries.map(([name])=>normalizeUsername(name))).size!==entries.length)throw new Error('Informe nomes de deuses únicos e afinidades numéricas.');
+  db.settings.newSheetDefaults={attributes,newSkills};db.settings.defaultGods=Object.fromEntries(entries);
+  writeDb(db);return visibleDb(db,admin);
 });
 ipcMain.handle('db:update-skill-catalog', (event, skills) => {
   const db=readDb();sessionUser(event,db,true);
   const next=(Array.isArray(skills)?skills:[]).map(skill=>({name:String(skill.name||'').trim(),category:String(skill.category||'Outras').trim()||'Outras',description:String(skill.description||'').trim()})).filter(skill=>skill.name);
   if(new Set(next.map(skill=>normalizeUsername(skill.name))).size!==next.length)throw new Error('Não pode haver perícias repetidas.');
   db.settings.customSkillCatalog=next;writeDb(db);return visibleDb(db,sessionUser(event,db,true));
+});
+ipcMain.handle('db:update-receptacle-catalog', (event, folders) => {
+  const db=readDb(),user=sessionUser(event,db,true);
+  db.settings.receptacleCatalog=folders;
+  writeDb(db);return visibleDb(db,user);
 });
 ipcMain.handle('db:add-character-skill', (event, characterId, skill) => {
   const db=readDb(),user=sessionUser(event,db),character=db.characters.find(item=>item.id===characterId);
@@ -559,6 +646,8 @@ ipcMain.handle('db:save-character', (event, character, settings) => {
   delete character.changeNote;
   delete character.changeSource;
   if(user.role!=='admin'&&before){
+    const skillKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').replace(/[^a-z0-9]/g,'');
+    for(const old of before.skills||[]){const match=(character.skills||[]).find(skill=>old.id&&skill.id===old.id||!old.id&&skillKey(skill.name)===skillKey(old.name));if(match&&skillKey(match.name)!==skillKey(old.name)||!old.id&&!match&&(character.skills||[]).length>=(before.skills||[]).length&&!(character.quests||[]).some(quest=>skillKey(quest.name)===skillKey(old.name)))throw new Error('Somente a mestre pode renomear uma perícia existente.');}
     const oldUnlocks=Number(before.pointPools?.newSkills)||0,newUnlocks=Number(character.pointPools?.newSkills)||0;
     const oldSkillIds=new Set((before.skills||[]).map(skill=>skill.id).filter(Boolean));
     const addedSkills=(character.skills||[]).filter(skill=>skill.id&&!oldSkillIds.has(skill.id)).length;
@@ -665,6 +754,26 @@ ipcMain.handle('file:export-text', async (event, character, text, fileName) => {
   if (result.canceled) return false;
   fs.writeFileSync(result.filePath, text, 'utf8');
   return true;
+});
+ipcMain.handle('file:export-receptacle-catalog', async (event, data) => {
+  const db=readDb();sessionUser(event,db,true);
+  if(data?.format!=='rpg-receptaculos'||data?.version!==1||!Array.isArray(data.folders))throw new Error('Catálogo inválido.');
+  const result=await dialog.showSaveDialog({defaultPath:'receptaculos-rpg.json',filters:[{name:'Receptáculos JSON',extensions:['json']}]});
+  if(result.canceled)return false;fs.writeFileSync(result.filePath,JSON.stringify(data,null,2),'utf8');return true;
+});
+ipcMain.handle('file:export-sheet-defaults',async(event,defaults)=>{
+ const db=readDb();sessionUser(event,db,true);
+ const data=require('./sheet-defaults-file').makeSheetDefaultsFile(defaults);
+ const result=await dialog.showSaveDialog({defaultPath:'ficha-padrao-rpg.json',filters:[{name:'Ficha padrão RPG',extensions:['json']}]});
+ if(result.canceled||!result.filePath)return false;
+ fs.writeFileSync(result.filePath,JSON.stringify(data,null,2),'utf8');return true;
+});
+ipcMain.handle('file:import-sheet-defaults',async event=>{
+ const db=readDb();sessionUser(event,db,true);
+ const result=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'Ficha padrão RPG',extensions:['json']}]});
+ if(result.canceled||!result.filePaths[0])return null;
+ const file=result.filePaths[0];if(fs.statSync(file).size>32768)throw new Error('Arquivo grande demais.');
+ return require('./sheet-defaults-file').normalizeSheetDefaults(JSON.parse(fs.readFileSync(file,'utf8')));
 });
 ipcMain.handle('data:open-folder', event => {const db=readDb();sessionUser(event,db,true);return shell.openPath(DATA_ROOT)});
 if(!LOCAL_MODE)require('./online-main')({ipcMain,net:require('electron').net,dialog,shell,clipboard,nativeImage,DATA_ROOT,MEDIA_ROOT,changesBetween,readAbilityTable,unpackedPath});

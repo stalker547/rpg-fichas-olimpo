@@ -22,6 +22,15 @@ test('incomplete progress does not release finalization',()=>{
  const c=context({ideas:[{id:'a',name:'A',status:'Em desenvolvimento'}],creations:[{ideaId:'a',requirement:40,current:1}]});
  assert.doesNotMatch(c.run('ideaStatusOptions(draft.ideas[0])'),/Finalizada/);
 });
+test('jogador e mestra recebem a opção de finalizar uma criação concluída',()=>{
+ const player=context({ideas:[{id:'a',name:'A',status:'Em desenvolvimento',creationCompleted:true,initialRequirement:40}],creations:[],abilities:[]});
+ assert.match(player.run('ideaStatusOptions(draft.ideas[0])'),/Finalizada/);
+ player.run("db.sessionUser.role='admin'");
+ assert.match(player.run('ideaStatusOptions(draft.ideas[0])'),/Finalizada/);
+ player.handlers.change({target:{matches:selector=>selector==='[data-idea-status]',dataset:{ideaStatus:'0'},value:'Finalizada'},stopImmediatePropagation(){}});
+ assert.equal(player.run('draft.ideas.length'),0);
+ assert.equal(player.run('draft.abilities.length'),1);
+});
 test('an idea can be finalized after its completed creation left the active list',()=>{
  const c=context({ideas:[{id:'a',name:'A',status:'Em desenvolvimento',creationCompleted:true,completedCreation:{current:0,requirement:40}}],creations:[],abilities:[]});
  assert.match(c.run('ideaStatusOptions(draft.ideas[0])'),/Finalizada/);

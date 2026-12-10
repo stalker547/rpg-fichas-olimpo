@@ -60,11 +60,12 @@ async function characterAccess(user,id,write=false){const {rows}=await pool.quer
 function receptacleSkillPointBonus(item){return (item.effects?.length?item.effects:[{targetType:item.targetType,bonus:item.bonus}]).filter(effect=>effect.targetType==='skillPoints').reduce((sum,effect)=>sum+(Number(effect.bonus)||0),0)}
 function equippedSkillPointBonus(character){return (character.receptacles||[]).filter(item=>item.equipped).reduce((sum,item)=>sum+receptacleSkillPointBonus(item),0)}
 function consumedReceptacleEffects(before,after){const key=item=>item.id||`${item.containerType||'standard'}|${item.slot||''}|${item.name||''}`,remaining=new Set((after.receptacles||[]).map(key));return (before.receptacles||[]).filter(item=>!remaining.has(key(item))).flatMap(item=>item.effects?.length?item.effects:[{attribute:item.attribute,targetType:item.targetType||'attribute',bonus:item.bonus}])}
-function consumedEffectBonus(before,after,targetType,attribute=''){return consumedReceptacleEffects(before,after).filter(effect=>effect.targetType===targetType&&(!attribute||String(effect.attribute||'').localeCompare(attribute,'pt-BR',{sensitivity:'base'})===0)).reduce((sum,effect)=>sum+Math.max(0,Number(effect.bonus)||0),0)}
+function consumedEffectBonus(before,after,targetType,attribute=''){return consumedReceptacleEffects(before,after).filter(effect=>(effect.targetType===targetType||targetType==='god'&&effect.targetType==='godChoice')&&(effect.targetType==='godChoice'||!attribute||String(effect.attribute||'').localeCompare(attribute,'pt-BR',{sensitivity:'base'})===0)).reduce((sum,effect)=>sum+Math.max(0,Number(effect.bonus)||0),0)}
 function protectedPlayerChange(before,after,{txtImport=false,source='manual'}={}){
  const paths=['profile.recognized','profile.divineBonus','name','tableId','txtPasteBlocked',...(!txtImport?['profile.parent','profile.level','profile.xp']:[]),...(!txtImport&&source!=='receptacle-consume'?['gods']:[])];
  const field=paths.find(key=>!same(get(before,key),get(after,key)));if(field)return field;
  const skillName=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''),oldSkills=before.skills||[],oldSkillIds=new Set(oldSkills.map(s=>s.id).filter(Boolean)),oldSkillNames=new Set(oldSkills.map(s=>skillName(s.name))),newSkills=(after.skills||[]).filter(s=>(s.id&&!oldSkillIds.has(s.id))||(!s.id&&!oldSkillNames.has(skillName(s.name))));
+ for(const old of oldSkills){const match=(after.skills||[]).find(skill=>old.id&&skill.id===old.id||!old.id&&skillName(skill.name)===skillName(old.name));if(match&&skillName(match.name)!==skillName(old.name))return 'o nome de uma perícia existente';if(!old.id&&!match&&(after.skills||[]).length>=oldSkills.length&&!(after.quests||[]).some(quest=>skillName(quest.name)===skillName(old.name)))return 'o nome de uma perícia existente';}
  const addedSkills=newSkills.filter(skill=>!isAuthorizedPromotion(before,after,skill)).length;
  const spentNewSkills=(Number(before.pointPools?.newSkills)||0)-(Number(after.pointPools?.newSkills)||0),spentSkills=(Number(before.pointPools?.skills)||0)-(Number(after.pointPools?.skills)||0);
  if(spentNewSkills>addedSkills||(!txtImport&&addedSkills>spentNewSkills+Math.floor(Math.max(0,spentSkills)/3)))return 'a criação de perícias sem gastar 1 ponto de nova perícia ou 3 pontos normais por perícia';
@@ -72,14 +73,25 @@ function protectedPlayerChange(before,after,{txtImport=false,source='manual'}={}
  for(const kind of ['attributes','skills','newSkills']){const old=Number(before.pointPools?.[kind])||0,next=Number(after.pointPools?.[kind])||0,allowedIncrease=kind==='skills'&&source==='receptacle-consume'?consumedEffectBonus(before,after,'skillPoints'):0;if(next<0||next-old>allowedIncrease)return 'a concessão de pontos';}
  if(source==='receptacle-consume'){
   for(const god of new Set([...Object.keys(before.gods||{}),...Object.keys(after.gods||{})]))if((Number(after.gods?.[god])||0)-(Number(before.gods?.[god])||0)>consumedEffectBonus(before,after,'god',god))return `a afinidade com ${god}`;
+  const gainedGods=[...new Set([...Object.keys(before.gods||{}),...Object.keys(after.gods||{})])].reduce((total,god)=>total+Math.max(0,(Number(after.gods?.[god])||0)-(Number(before.gods?.[god])||0)),0);
+  if(gainedGods>consumedEffectBonus(before,after,'god'))return 'a afinidade com os deuses';
   for(const attribute of new Set([...Object.keys(before.attributes||{}),...Object.keys(after.attributes||{})]))if((Number(after.attributes?.[attribute])||0)-(Number(before.attributes?.[attribute])||0)>consumedEffectBonus(before,after,'attribute',attribute))return `o atributo ${attribute}`;
+  const rawQuestBonus=consumedEffectBonus(before,after,'questProgress'),legacyQuestUsed=(before.receptacles||[]).some(item=>item.equipped&&['Quest','Receptáculo de Quest'].includes(item.name)&&!(after.receptacles||[]).some(next=>next.id===item.id)),questPoints=rawQuestBonus===2?3:rawQuestBonus|| (legacyQuestUsed?3:0),questOutcome=({3:[1,1],5:[2,1],7:[3,1],8:[3,1],10:[4,2]})[questPoints],questSuccesses=questOutcome?.[0]||0,questFailures=questOutcome?.[1]||0;
+  let advancedQuests=0;
+  for(const quest of after.quests||[]){
+   const old=(before.quests||[]).find(entry=>quest.id&&entry.id===quest.id||entry.name===quest.name);
+   if(!old)continue;
+   const tier=Math.max(10,Number(old.value)||10),goal=tier>=50?50:tier>=40?35:tier>=30?20:10,needed=Math.max(1,Math.floor(tier/10)-1),total=Math.max(0,Number(old.successCount)||0)+questSuccesses;
+   const expected=Math.min(goal,(Number(old.current)||0)+(tier<20?questSuccesses*2+questFailures:Math.floor(total/needed)));
+   const gain=(Number(quest.current)||0)-(Number(old.current)||0);
+   if(gain>0||(Number(quest.successCount)||0)>(Number(old.successCount)||0)||(Number(quest.failureCount)||0)>(Number(old.failureCount)||0)){
+    advancedQuests++;
+    if(!questSuccesses||Number(quest.current)!==expected||tier>=20&&Number(quest.successCount||0)!==(expected>=goal?0:total%needed)||Number(quest.failureCount||0)!==(Number(old.failureCount)||0)+(tier<20?questFailures:0))return 'o progresso das quests';
+   }
+  }
+  if(advancedQuests>1)return 'o progresso de mais de uma quest';
  }
- if(!txtImport&&!same(globalThis.RpgRules.capacities(before),globalThis.RpgRules.capacities(after)))return 'a capacidade da corrente ou caixa';
  for(const [index,quest]of (after.quests||[]).entries()){const old=(before.quests||[]).find(q=>q.id&&q.id===quest.id)||(before.quests||[]).find(q=>q.name===quest.name)||before.quests?.[index];if(!txtImport&&((quest.extraRequirementApproved&&!old?.extraRequirementApproved)||!same(quest.extraRequirement,old?.extraRequirement)))return 'o requisito adicional da quest';}
- for(const idea of after.ideas||[]){const old=(before.ideas||[]).find(item=>item.id===idea.id);
-  if(!txtImport&&!same(old?.initialRequirement,idea.initialRequirement))return 'o requisito inicial da ideia';
-  if(['Aprovada','Recusada'].includes(idea.status)&&idea.status!==old?.status)return 'a aprovação da ideia';
- }
  const oldLearning=before.learning||[],newLearning=after.learning||[];
  const sameLearning=(left,right)=>left.id&&right.id?left.id===right.id:skillName(left.name)===skillName(right.name);
  for(const item of newLearning){
@@ -95,7 +107,6 @@ function protectedPlayerChange(before,after,{txtImport=false,source='manual'}={}
   if(!(after.skills||[]).some(skill=>skillName(skill.name)===skillName(old.name)&&Number(skill.value)>=1))return 'a configuração de aprendizado';
  }
  const oldCreations=before.creations||[];if((after.creations||[]).length>Math.max(1,oldCreations.length))return 'mais de uma criação de habilidade';for(const [index,item] of (after.creations||[]).entries()){const old=oldCreations.find(entry=>entry.id&&entry.id===item.id)||oldCreations[index];if(!txtImport&&old&&['name','type','requirement'].some(key=>!same(old[key],item[key])))return 'a configuração da criação de habilidade';}
- for(const idea of after.ideas||[]){const old=(before.ideas||[]).find(item=>item.id===idea.id);if(!old)continue;const allowed=new Set(['Rascunho>Pedido para a mestre','Pedido para a mestre>Rascunho']);if(idea.status!==old.status&&!allowed.has(`${old.status}>${idea.status}`))return 'o estado administrativo da ideia';}
 }
 function scoreChanges(before,after){const paths=['profile.level','profile.xp','profile.divineBonus','profile.coins','pointPools.attributes','pointPools.skills','pointPools.newSkills'];const changes=[];for(const field of paths)if(!same(get(before,field),get(after,field)))changes.push({field,before:get(before,field)??0,after:get(after,field)??0});for(const group of ['attributes','gods'])for(const key of new Set([...Object.keys(before?.[group]||{}),...Object.keys(after?.[group]||{})]))if(!same(before?.[group]?.[key],after?.[group]?.[key]))changes.push({field:`${group}.${key}`,before:before?.[group]?.[key]??0,after:after?.[group]?.[key]??0});return changes}
 function pointSummary(user,character,changes,source){const events=changes.filter(change=>change.field.startsWith('pointPools.')&&Number(change.after)>Number(change.before)).map(change=>{const amount=Number(change.after)-Number(change.before),kind=change.field.endsWith('attributes')?'atributos':change.field.endsWith('newSkills')?'nova perícia':'perícias';return source==='level-up'?`App deu ${amount} ponto(s) de ${kind} ao subir de nível.`:`${user.name} deu ${amount} ponto(s) de ${kind} para ${character.name}.`});return events.join(' ')||'Atualização da ficha'}
@@ -121,6 +132,16 @@ app.get('/campaigns/:id/characters',{preHandler:authenticate},async(request,repl
 app.post('/campaigns/:id/characters',{preHandler:authenticate},async(request,reply)=>{const access=await campaignAccess(request.account,request.params.id);if(!access||request.account.role==='player')return reply.code(403).send({error:'Sem permissão para criar fichas.'});const data=request.body?.data||{},name=String(data.name||request.body?.name||'Novo personagem');const character=(await pool.query('INSERT INTO characters(campaign_id,owner_user_id,name,data) VALUES($1,$2,$3,$4) RETURNING *',[request.params.id,request.body?.ownerUserId||request.account.id,name,data])).rows[0];broadcast(request.params.id,{type:'character.created',characterId:character.id});return character});
 app.post('/campaigns/:id/members',{preHandler:authenticate},async(request,reply)=>{const access=await campaignAccess(request.account,request.params.id);if(!access||request.account.role!=='primary_master'||access.owner_user_id!==request.account.id)return reply.code(403).send({error:'Somente a Mestre Principal da campanha pode adicionar jogadores.'});const user=(await pool.query('SELECT * FROM users WHERE id=$1 AND active=true',[request.body?.userId])).rows[0];if(!user||user.role!=='player')return reply.code(400).send({error:'Jogador inválido.'});await pool.query("INSERT INTO campaign_members(campaign_id,user_id,member_role) VALUES($1,$2,'player') ON CONFLICT(campaign_id,user_id) DO UPDATE SET member_role='player'",[access.id,user.id]);return {ok:true}});
 app.get('/characters/:id',{preHandler:authenticate},async(request,reply)=>{const character=await characterAccess(request.account,request.params.id);if(!character)return reply.code(403).send({error:'Sem acesso à ficha.'});return hidePlayerDrafts(character,request.account)});
+app.delete('/characters/:id/point-grant-notices',{preHandler:authenticate},async(request,reply)=>{
+ const character=await characterAccess(request.account,request.params.id,true);
+ if(!character)return reply.code(403).send({error:'Sem acesso à ficha.'});
+ const ids=request.body?.ids;
+ if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string'||id.length>100))return reply.code(400).send({error:'Avisos inválidos.'});
+ if(!ids.length)return {ok:true};
+ const updated=(await pool.query(`UPDATE characters SET data=jsonb_set(data,'{pointGrantNotices}',COALESCE((SELECT jsonb_agg(entries.notice) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(data->'pointGrantNotices')='array' THEN data->'pointGrantNotices' ELSE '[]'::jsonb END) AS entries(notice) WHERE NOT (entries.notice->>'id'=ANY($2::text[]))),'[]'::jsonb),true),version=version+1,updated_at=now() WHERE id=$1 RETURNING version`,[character.id,ids])).rows[0];
+ broadcast(character.campaign_id,{type:'character.updated',characterId:character.id,version:updated.version,by:request.account.name});
+ return {ok:true};
+});
 app.post('/characters/:id/personal-skills',{preHandler:authenticate},async(request,reply)=>{
  const character=await characterAccess(request.account,request.params.id,true);
  if(!character)return reply.code(403).send({error:'Sem acesso à ficha.'});

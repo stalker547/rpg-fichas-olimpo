@@ -34,16 +34,55 @@ jobs:
       - name: Gerar instalador
         run: npm run build -- --publish never
 
+      - name: Preparar assinatura do Android
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if (-not $env:ANDROID_KEYSTORE_BASE64) {
+            Write-Host "Assinatura Android não configurada; esta release terá apenas o instalador do PC."
+            exit 0
+          }
+          if (-not ($env:ANDROID_STORE_PASSWORD -and $env:ANDROID_KEY_ALIAS -and $env:ANDROID_KEY_PASSWORD)) {
+            throw "Faltam dados da assinatura Android."
+          }
+          New-Item -ItemType Directory -Force .android-signing | Out-Null
+          [IO.File]::WriteAllBytes("$PWD/.android-signing/rpg-fichas-release.jks", [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64))
+          @(
+            'storeFile=rpg-fichas-release.jks'
+            "storePassword=$env:ANDROID_STORE_PASSWORD"
+            "keyAlias=$env:ANDROID_KEY_ALIAS"
+            "keyPassword=$env:ANDROID_KEY_PASSWORD"
+          ) | Set-Content .android-signing/keystore.properties
+
+      - name: Gerar APK assinado
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if (-not $env:ANDROID_KEYSTORE_BASE64) { exit 0 }
+          if (-not $env:ANDROID_HOME) { throw "Android SDK não disponível no executor." }
+          npm run android:apk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = "1.0.$env:GITHUB_RUN_NUMBER"
+          Copy-Item android/app/build/outputs/apk/release/app-release.apk "dist/RPG-Fichas-$version.apk"
+
       - name: Publicar atualização
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = "1.0.$env:GITHUB_RUN_NUMBER"
-          gh release create "v$version" `
-            "dist/RPG-Fichas-Setup-$version.exe" `
-            "dist/RPG-Fichas-Setup-$version.exe.blockmap" `
-            "dist/latest.yml" `
+          $assets = @(
+            "dist/RPG-Fichas-Setup-$version.exe",
+            "dist/RPG-Fichas-Setup-$version.exe.blockmap",
+            "dist/latest.yml"
+          )
+          if (Test-Path "dist/RPG-Fichas-$version.apk") { $assets += "dist/RPG-Fichas-$version.apk" }
+          gh release create "v$version" $assets `
             --repo "${{ github.repository }}" `
             --title "RPG Fichas $version" `
             --notes "Atualização automática do RPG Fichas." `

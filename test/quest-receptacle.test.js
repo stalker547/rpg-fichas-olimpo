@@ -1,0 +1,50 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+
+const source=fs.readFileSync(path.join(__dirname,'../src/app.js'),'utf8');
+const start=source.indexOf('function receptacleEffects('),end=source.indexOf('\nfunction receptacleSkillPointBonus(',start);
+const sandbox={n:value=>Number(value)||0,normalizeName:value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''),RpgRules:require('../src/rpg-rules.js')};
+vm.createContext(sandbox);
+vm.runInContext(source.slice(start,end),sandbox);
+
+test('receptáculos de Quest aplicam sucessos e falhas sem mudar as regras de rolagem',()=>{
+ assert.equal(sandbox.questReceptacle({name:'Receptáculo de Quest'}),true);
+ assert.equal(sandbox.questReceptacle({name:'Receptáculo de Força'}),false);
+ assert.equal(sandbox.questReceptacleProgress({value:10,current:3,goal:10}).current,6);
+ assert.equal(sandbox.questReceptacleProgress({value:10,current:9,goal:10}).current,10);
+ assert.equal(sandbox.questReceptacleBonus({name:'Receptáculo de Quest',effects:[{targetType:'questProgress',bonus:5}]}),5);
+ assert.equal(sandbox.questReceptacleBonus({name:'Receptáculo de Quest',effects:[{targetType:'questProgress',bonus:2}]}),3);
+ const quest30=sandbox.questReceptacleProgress({value:30,current:3,goal:20,successCount:0});
+ assert.equal(quest30.current,3);
+ assert.equal(quest30.goal,20);
+ assert.equal(quest30.successCount,1);
+ assert.equal(quest30.failureCount,undefined);
+ const next=sandbox.questReceptacleProgress(quest30,5);
+ assert.equal(next.current,4);
+ assert.equal(next.successCount,1);
+ assert.equal(next.failureCount,undefined);
+ assert.equal(sandbox.questReceptacleProgress({value:40,current:2,goal:35,successCount:2},7).current,3);
+ assert.equal(sandbox.questReceptacleProgress({value:50,current:2,goal:50,successCount:0},10).current,3);
+ assert.equal(sandbox.questReceptacleProgress({value:50,current:2,goal:50,successCount:0},10).failureCount,undefined);
+});
+test('catálogo local inclui todos os modelos comuns e incomuns',()=>{
+ const groups=sandbox.specialReceptacleGroups();
+ const common=groups.find(group=>group.parent==='Comum'),uncommon=groups.find(group=>group.parent==='Incomum'),rare=groups.find(group=>group.parent==='Raro'),legendary=groups.find(group=>group.parent==='Lendário');
+ assert.equal(common.items.length,8);
+ assert.equal(uncommon.items.length,9);
+ assert.equal(uncommon.items.find(item=>item.name==='Passiva').effects[0].targetType,'maternalPassive');
+ assert.equal(sandbox.maternalPassiveReceptacle({effects:[{targetType:'maternalPassive',bonus:1}]}),true);
+ assert.equal(rare.items.length,6);
+ assert.equal(rare.items.find(item=>item.name==='Deuses?').effects[0].bonus,7);
+ assert.equal(rare.items.find(item=>item.name==='Quest').effects[0].bonus,7);
+ assert.equal(common.items.find(item=>item.name==='Quest').effects[0].bonus,3);
+ assert.equal(uncommon.items.find(item=>item.name==='Quest').effects[0].bonus,5);
+ assert.equal(legendary.items.length,8);
+ assert.equal(legendary.items.find(item=>item.name==='Quest').effects[0].bonus,10);
+ assert.equal(legendary.items.find(item=>item.name==='Deuses?').effects[0].bonus,10);
+ assert.equal(sandbox.chaosReceptacle({name:'Receptáculo de Bug'}),true);
+ assert.equal(sandbox.chaosReceptacle({name:'Receptáculo de Glitch'}),true);
+});
