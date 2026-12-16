@@ -646,6 +646,7 @@ ipcMain.handle('db:save-character', (event, character, settings) => {
   if(user.role!=='admin'&&before&&String(character.tableId||'')!==String(before.tableId||''))throw new Error('Somente a mestre pode alterar a mesa do personagem.');
   if(user.role!=='admin'&&Boolean(character.archived)!==Boolean(before?.archived))throw new Error('Apenas a mestre pode engavetar ou restaurar fichas.');
   if(user.role!=='admin'&&before&&Boolean(character.txtPasteBlocked)!==Boolean(before.txtPasteBlocked))throw new Error('Somente a mestre pode bloquear ou liberar Colar TXT.');
+  if(user.role!=='admin')for(const idea of character.ideas||[]){const previous=(before?.ideas||[]).find(item=>item.id&&item.id===idea.id),oldStatus=previous?.status||'Rascunho',newStatus=idea.status||'Rascunho';if(previous&&oldStatus===newStatus)continue;if(!previous&&['Rascunho','Pedido para a mestre'].includes(newStatus))continue;if(previous&&['Rascunho','Pedido para a mestre','Recusada'].includes(oldStatus)&&['Rascunho','Pedido para a mestre'].includes(newStatus))continue;if(previous&&oldStatus==='Aprovada'&&newStatus==='Em desenvolvimento'&&Number(previous.initialRequirement)>0)continue;throw new Error('Somente a mestre pode aprovar ou recusar uma ideia de habilidade.');}
   character.ownerUserId=user.role==='admin'?(character.ownerUserId||user.id):user.id;
   const solosOwnerId=character.ownerUserId||user.id;
   db.settings.solosByUser||={};

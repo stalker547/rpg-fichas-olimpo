@@ -57,11 +57,13 @@ test('jogador pode salvar a vida quando o nome do aprendizado ganha maiúscula',
 test('jogador pode mudar o estado, mas não o requisito inicial das próprias ideias',()=>{
  const approved={id:'idea',name:'A',status:'Aprovada'};
  assert.equal(check({ideas:[approved]},{ideas:[{...approved,developmentRequested:true}]}),undefined);
- assert.equal(check({ideas:[approved]},{ideas:[{...approved,status:'Em desenvolvimento'}]}),undefined);
+ assert.equal(check({ideas:[approved]},{ideas:[{...approved,status:'Em desenvolvimento'}]}),'a aprovação ou recusa de uma ideia de habilidade');
  const ready={...approved,initialRequirement:25,developmentRequested:true};
  assert.equal(check({ideas:[ready]},{ideas:[{...ready,status:'Em desenvolvimento',developmentRequested:false}]}),undefined);
  assert.equal(check({ideas:[approved]},{ideas:[{...approved,initialRequirement:25}]}),'o requisito inicial de uma ideia de habilidade');
  assert.equal(check({ideas:[]},{ideas:[{id:'nova',name:'Nova',initialRequirement:25}]}),'o requisito inicial de uma ideia de habilidade');
+ assert.equal(check({ideas:[approved]},{ideas:[{...approved,status:'Recusada'}]}),'a aprovação ou recusa de uma ideia de habilidade');
+ assert.equal(check({ideas:[{...approved,status:'Pedido para a mestre'}]},{ideas:[{...approved,status:'Aprovada'}]}),'a aprovação ou recusa de uma ideia de habilidade');
 });
 
 test('jogador pode editar e remover receptáculos da própria ficha',()=>{

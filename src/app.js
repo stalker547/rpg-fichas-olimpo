@@ -138,8 +138,8 @@ function openLearningPicker(){
 function ideaStatusOptions(idea){
  const status=idea.status||'Rascunho',creation=ideaCreation(idea),complete=creationComplete(creation)||Boolean(idea.creationCompleted);
  let options;
- if(['Rascunho','Pedido para a mestre','Recusada'].includes(status))options=['Rascunho','Pedido para a mestre','Aprovada','Recusada'];
- else if(status==='Aprovada')options=['Aprovada','Em desenvolvimento'];
+ if(['Rascunho','Pedido para a mestre','Recusada'].includes(status))options=isMaster()?['Rascunho','Pedido para a mestre','Aprovada','Recusada']:[...new Set([status,'Rascunho','Pedido para a mestre'])];
+ else if(status==='Aprovada')options=['Aprovada',...(isMaster()||n(idea.initialRequirement)>0?['Em desenvolvimento']:[])];
  else if(status==='Em desenvolvimento')options=complete?['Em desenvolvimento','Finalizada']:['Em desenvolvimento'];
  else options=[status];
  if(complete)options=[status,'Finalizada'];
@@ -149,6 +149,7 @@ document.addEventListener('change',event=>{
  if(event.target.matches('[data-arr="abilities"][data-key="useCurrent"], [data-arr="abilities"][data-key="useGoal"]')){render();return}
  const input=event.target;if(!input.matches('[data-idea-status]'))return;
  const index=n(input.dataset.ideaStatus),idea=draft?.ideas?.[index];if(!idea)return;
+ if(!isMaster()&&['Aprovada','Recusada'].includes(input.value)&&input.value!==idea.status){event.stopImmediatePropagation();input.value=idea.status||'Rascunho';toast('Decisão da mestra','Somente a mestra pode aprovar ou recusar ideias.',true);return}
  if(input.value==='Em desenvolvimento'){
   event.stopImmediatePropagation();if(idea.status!=='Aprovada'||n(idea.initialRequirement)<1){input.value=idea.status||'Rascunho';toast('Aprovação necessária','A mestre precisa aprovar e definir o requisito inicial.',true);return}
   idea.status='Em desenvolvimento';idea.developmentRequested=false;markDirty(`${idea.name||'Ideia'} em desenvolvimento`);render();toast('Ideia em desenvolvimento','Na ficha, clique em Adicionar criação e escolha a habilidade para aprender.');return;

@@ -31,6 +31,13 @@ test('jogador e mestra recebem a opção de finalizar uma criação concluída',
  assert.equal(player.run('draft.ideas.length'),0);
  assert.equal(player.run('draft.abilities.length'),1);
 });
+test('jogador não recebe opções de aprovar ou recusar uma ideia',()=>{
+ const player=context({ideas:[{id:'a',name:'A',status:'Pedido para a mestre'}],creations:[]});
+ assert.doesNotMatch(player.run('ideaStatusOptions(draft.ideas[0])'),/Aprovada|Recusada/);
+ player.run("db.sessionUser.role='admin'");
+ assert.match(player.run('ideaStatusOptions(draft.ideas[0])'),/Aprovada/);
+ assert.match(player.run('ideaStatusOptions(draft.ideas[0])'),/Recusada/);
+});
 test('an idea can be finalized after its completed creation left the active list',()=>{
  const c=context({ideas:[{id:'a',name:'A',status:'Em desenvolvimento',creationCompleted:true,completedCreation:{current:0,requirement:40}}],creations:[],abilities:[]});
  assert.match(c.run('ideaStatusOptions(draft.ideas[0])'),/Finalizada/);
