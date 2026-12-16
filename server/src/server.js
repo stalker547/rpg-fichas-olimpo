@@ -9,7 +9,6 @@ import pg from 'pg';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import receptacleAccess from './receptacle-access.cjs';
 import {applyRollProgress} from './roll-progress.js';
 import {hidePlayerDrafts,preservePlayerDrafts} from './idea-visibility.js';
 import {isAuthorizedPromotion} from './quest-promotion.js';
@@ -65,6 +64,7 @@ function consumedEffectBonus(before,after,targetType,attribute=''){return consum
 function protectedPlayerChange(before,after,{txtImport=false,source='manual'}={}){
  const paths=['profile.recognized','profile.divineBonus','name','tableId','txtPasteBlocked',...(!txtImport?['profile.parent','profile.level','profile.xp']:[]),...(!txtImport&&source!=='receptacle-consume'?['gods']:[])];
  const field=paths.find(key=>!same(get(before,key),get(after,key)));if(field)return field;
+ for(const idea of after.ideas||[]){const previous=(before.ideas||[]).find(item=>item.id&&item.id===idea.id);if(previous&&!same(Number(previous.initialRequirement)||0,Number(idea.initialRequirement)||0))return 'o requisito inicial de uma ideia de habilidade';if(!previous&&Number(idea.initialRequirement)>0)return 'o requisito inicial de uma ideia de habilidade';}
  const skillName=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''),oldSkills=before.skills||[],oldSkillIds=new Set(oldSkills.map(s=>s.id).filter(Boolean)),oldSkillNames=new Set(oldSkills.map(s=>skillName(s.name))),newSkills=(after.skills||[]).filter(s=>(s.id&&!oldSkillIds.has(s.id))||(!s.id&&!oldSkillNames.has(skillName(s.name))));
  for(const old of oldSkills){const match=(after.skills||[]).find(skill=>old.id&&skill.id===old.id||!old.id&&skillName(skill.name)===skillName(old.name));if(match&&skillName(match.name)!==skillName(old.name))return 'o nome de uma perícia existente';if(!old.id&&!match&&(after.skills||[]).length>=oldSkills.length&&!(after.quests||[]).some(quest=>skillName(quest.name)===skillName(old.name)))return 'o nome de uma perícia existente';}
  const addedSkills=newSkills.filter(skill=>!isAuthorizedPromotion(before,after,skill)).length;
@@ -200,10 +200,6 @@ app.put('/characters/:id',{preHandler:authenticate},async(request,reply)=>{
  if(user.role==='player'&&txtImport&&character.data.txtPasteBlocked)return reply.code(403).send({error:'A mestre bloqueou Colar TXT para esta ficha.'});
  if(!same(character.data.profile?.recognized,data.profile?.recognized)&&!['Sim','Não'].includes(data.profile?.recognized))return reply.code(400).send({error:'Reconhecido deve ser Sim ou Não.'});
  if(!same(character.data.attributes,data.attributes)||!same(character.data.receptacles,data.receptacles)||!same(character.data.receptacleCapacity,data.receptacleCapacity)){const error=globalThis.RpgRules.validateEquipment(data);if(error)return reply.code(400).send({error})}
- if(user.role==='player'&&!same(character.data.receptacles,data.receptacles)){
-  const settings=(await pool.query('SELECT data FROM campaign_settings WHERE campaign_id=$1',[character.campaign_id])).rows[0]?.data||{};
-  if(!receptacleAccess.playerMaySaveReceptacles(character.data.receptacles,data.receptacles,settings.receptacleCatalog,{consume:source==='receptacle-consume'}))return reply.code(403).send({error:'Somente a mestre pode editar receptáculos; jogadores podem adicionar modelos do catálogo ou consumir um receptáculo equipado.'});
- }
  if(user.role==='player'){const field=protectedPlayerChange(character.data,data,{txtImport,source});if(field)return reply.code(403).send({error:`Somente a mestre pode alterar ${field}.`})}
  const changes=scoreChanges(character.data,data),summary=pointSummary(user,character,changes,source);
  const notices=Array.isArray(character.data.pointGrantNotices)?character.data.pointGrantNotices:[];

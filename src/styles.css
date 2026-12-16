@@ -93,12 +93,7 @@ main { min-width:0; display:flex;flex-direction:column;height:100vh; }
 
 /* As superfícies neutras acompanham as cores escolhidas na personalização. */
 body{background-image:radial-gradient(circle at 80% 0,color-mix(in srgb,var(--green) 18%,var(--bg)) 0,transparent 35%)}
-.metas-actions{display:flex;align-items:center;gap:8px}.aura-67-button{font-weight:800;font-size:18px;min-width:54px;color:#f8da80;border-color:#d4a43d;box-shadow:0 0 12px #d4a43d44}
-@keyframes aura-67-wobble{0%,100%{transform:translate(0,0) rotate(0)}12%{transform:translate(-7px,3px) rotate(-.35deg)}25%{transform:translate(8px,-4px) rotate(.4deg)}39%{transform:translate(-6px,-2px) rotate(-.3deg)}53%{transform:translate(7px,4px) rotate(.3deg)}68%{transform:translate(-4px,2px) rotate(-.2deg)}82%{transform:translate(3px,-2px) rotate(.15deg)}}
-@keyframes aura-67-flash{0%,100%{opacity:0}18%,70%{opacity:.85}}
-body.aura-67-active>.sidebar,body.aura-67-active>main{animation:aura-67-wobble 1.8s ease-in-out both;will-change:transform}
-body.aura-67-active::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:9999;background:radial-gradient(ellipse at center,transparent 42%,#f6c44944 80%,#f6c44988 100%);animation:aura-67-flash 1.8s ease-in-out both}
-@media(prefers-reduced-motion:reduce){body.aura-67-active>.sidebar,body.aura-67-active>main{animation:none}body.aura-67-active::after{animation:none;opacity:.55}}
+.history-shortcut{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;overflow:hidden}.history-shortcut button{border:0;border-radius:0}.history-shortcut button+button{padding:5px 8px;color:var(--danger)}#new-history-shortcut{width:150px;min-width:110px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--text)}
 .ghost{background:var(--panel2);border-color:var(--line)}
 .ghost:hover{background:color-mix(in srgb,var(--panel) 72%,var(--green) 28%);border-color:color-mix(in srgb,var(--muted) 45%,var(--panel))}
 .char-button:hover,.char-button.active,.menu-button:hover,.menu-button.active{background:color-mix(in srgb,var(--panel) 82%,var(--sidebar));border-color:color-mix(in srgb,var(--muted) 30%,var(--panel))}
@@ -197,6 +192,8 @@ body.aura-67-active::after{content:"";position:fixed;inset:0;pointer-events:none
 .assigned-characters,.evolution-action{background:var(--panel2)}
 .pet-evolution-track .complete span{background:var(--green)}
 .history-search:focus-within{box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 18%,transparent)}
+.history-restore{margin:0 0 16px}.history-hide{float:right;margin-left:12px}.history-item::after,.timeline-item::after{content:"";display:block;clear:both}
+.custom-receptacle-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}.custom-receptacle-controls .field.full{grid-column:1/-1}.custom-receptacle-controls textarea{min-height:110px;resize:vertical}@media(max-width:650px){.custom-receptacle-controls{grid-template-columns:1fr}}
 .timeline-list{border-left-color:var(--line)}.timeline-dot{border-color:var(--panel2)}
 .login-screen{background:radial-gradient(circle at 70% 10%,color-mix(in srgb,var(--green) 16%,var(--bg)) 0,transparent 38%),var(--bg)}
 .login-card{background:var(--panel);border-color:var(--line)}

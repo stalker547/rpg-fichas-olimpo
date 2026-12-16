@@ -21,7 +21,7 @@
   else if(success){const needed=Math.max(1,Math.floor(tier/10)-1);quest.successCount=number(quest.successCount)+1;if(quest.successCount>=needed){amount=1;quest.successCount=0}}
   quest.current=Math.min(goal,before+amount);return quest.current-before;
  }
- function effects(item){return item.effects?.length?item.effects:[{attribute:item.attribute,targetType:item.targetType||'attribute',bonus:number(item.bonus)}]}
+ function effects(item){if(item?.containerType==='custom'&&item.customContentType==='ability')return [];return item.effects?.length?item.effects:[{attribute:item.attribute,targetType:item.targetType||'attribute',bonus:number(item.bonus)}]}
  const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  function attributeBonus(character,name){return (character.receptacles||[]).filter(item=>item.equipped).flatMap(effects).filter(effect=>effect.targetType!=='god'&&normalize(effect.attribute)===normalize(name)).reduce((sum,effect)=>sum+number(effect.bonus),0)}
  function capacities(character){const items=(character.receptacles||[]).filter(i=>i.containerType!=='custom'),equipped=items.filter(i=>i.equipped).length,stored=items.length-equipped;return {chain:character.receptacleCapacity?.chain|| (equipped>5?15:5),box:character.receptacleCapacity?.box||(stored>5?20:5)}}

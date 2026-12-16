@@ -283,7 +283,17 @@ function changesBetween(before, after) {
   const a = flatten(before || {});
   const b = flatten(after || {});
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].filter(k => a[k] !== b[k]).map(k => ({ field: k, before: a[k] ?? '', after: b[k] ?? '' }));
+  return [...keys].filter(k => a[k] !== b[k]).map(k => {
+    const change = { field: k, before: a[k] ?? '', after: b[k] ?? '' };
+    const indexed = k.match(/^(skills|learning|quests|abilities|creations|ideas|milestones|receptacles)\[(\d+)\]\./);
+    if (indexed) {
+      const previous=before?.[indexed[1]]?.[Number(indexed[2])], next=after?.[indexed[1]]?.[Number(indexed[2])];
+      change.itemName=(previous?.id&&next?.id&&previous.id!==next.id?previous.name:next?.name)||previous?.name||'';
+    }
+    const job = k.match(/^backpack\.jobs\[(\d+)\]\./);
+    if (job) change.itemName = before?.backpack?.jobs?.[Number(job[1])]?.name || after?.backpack?.jobs?.[Number(job[1])]?.name || '';
+    return change;
+  });
 }
 
 function safeName(name) {
@@ -636,7 +646,6 @@ ipcMain.handle('db:save-character', (event, character, settings) => {
   if(user.role!=='admin'&&before&&String(character.tableId||'')!==String(before.tableId||''))throw new Error('Somente a mestre pode alterar a mesa do personagem.');
   if(user.role!=='admin'&&Boolean(character.archived)!==Boolean(before?.archived))throw new Error('Apenas a mestre pode engavetar ou restaurar fichas.');
   if(user.role!=='admin'&&before&&Boolean(character.txtPasteBlocked)!==Boolean(before.txtPasteBlocked))throw new Error('Somente a mestre pode bloquear ou liberar Colar TXT.');
-  if(user.role!=='admin'&&before&&!require('./server/src/receptacle-access.cjs').playerMaySaveReceptacles(before.receptacles,character.receptacles,db.settings.receptacleCatalog,{consume:character.changeSource==='receptacle-consume'}))throw new Error('Somente a mestre pode editar receptáculos; jogadores podem adicionar modelos do catálogo ou consumir um receptáculo equipado.');
   character.ownerUserId=user.role==='admin'?(character.ownerUserId||user.id):user.id;
   const solosOwnerId=character.ownerUserId||user.id;
   db.settings.solosByUser||={};

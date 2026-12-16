@@ -54,13 +54,14 @@ test('jogador pode salvar a vida quando o nome do aprendizado ganha maiúscula',
  const after={profile:{healthCurrent:86,healthMax:100},learning:[{name:'Controle',current:1,goal:10}]};
  assert.equal(check(before,after),undefined);
 });
-test('jogador pode editar o requisito e o estado das próprias ideias',()=>{
+test('jogador pode mudar o estado, mas não o requisito inicial das próprias ideias',()=>{
  const approved={id:'idea',name:'A',status:'Aprovada'};
  assert.equal(check({ideas:[approved]},{ideas:[{...approved,developmentRequested:true}]}),undefined);
  assert.equal(check({ideas:[approved]},{ideas:[{...approved,status:'Em desenvolvimento'}]}),undefined);
  const ready={...approved,initialRequirement:25,developmentRequested:true};
  assert.equal(check({ideas:[ready]},{ideas:[{...ready,status:'Em desenvolvimento',developmentRequested:false}]}),undefined);
- assert.equal(check({ideas:[approved]},{ideas:[{...approved,initialRequirement:25}]}),undefined);
+ assert.equal(check({ideas:[approved]},{ideas:[{...approved,initialRequirement:25}]}),'o requisito inicial de uma ideia de habilidade');
+ assert.equal(check({ideas:[]},{ideas:[{id:'nova',name:'Nova',initialRequirement:25}]}),'o requisito inicial de uma ideia de habilidade');
 });
 
 test('jogador pode editar e remover receptáculos da própria ficha',()=>{
