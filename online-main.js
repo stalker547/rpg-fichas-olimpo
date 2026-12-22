@@ -93,7 +93,7 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
  }
  handle('db:save-character',async(event,input,settings)=>{
   const s=session(event);let character=structuredClone(input);
-  if(s.client.user.role==='player'){const current=s.snapshot?.characters.find(item=>item.id===character.id);if(current&&Boolean(character.txtPasteBlocked)!==Boolean(current.txtPasteBlocked))throw new Error('Somente a mestre pode bloquear ou liberar Colar TXT.');if(current?.txtPasteBlocked&&character.changeSource==='txt-import')throw new Error('A mestre bloqueou Colar TXT para esta ficha.')}
+  if(s.client.user.role==='player'){const current=s.snapshot?.characters.find(item=>item.id===character.id);if(current&&Boolean(character.txtPasteBlocked)!==Boolean(current.txtPasteBlocked))throw new Error('Somente a mestre pode bloquear ou liberar Colar TXT.');if(current&&JSON.stringify(require('./src/rpg-rules').capacities(character))!==JSON.stringify(require('./src/rpg-rules').capacities(current)))throw new Error('Somente a mestre pode alterar a capacidade da corrente ou da caixa.');if(current?.txtPasteBlocked&&character.changeSource==='txt-import')throw new Error('A mestre bloqueou Colar TXT para esta ficha.')}
   fs.mkdirSync(DATA_ROOT,{recursive:true});
   const pendingFile=path.join(DATA_ROOT,`pending-online-${s.client.user.id}-${String(character.id).replace(/[^a-zA-Z0-9_-]/g,'_')}.json`);
   fs.writeFileSync(pendingFile,JSON.stringify({savedAt:new Date().toISOString(),character,settings}),'utf8');
@@ -146,7 +146,9 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
   const entries=Object.entries(defaults?.gods||{}).map(([name,value])=>[String(name).trim(),Number(value)]);
   if(!Number.isSafeInteger(attributes)||attributes<0||attributes>1000||!Number.isSafeInteger(newSkills)||newSkills<0||newSkills>1000)throw new Error('Informe pontos iniciais entre 0 e 1000.');
   if(entries.length>100||entries.some(([name,value])=>!name||name.length>80||!Number.isFinite(value))||new Set(entries.map(([name])=>name.toLocaleLowerCase('pt-BR'))).size!==entries.length)throw new Error('Informe nomes de deuses únicos e afinidades numéricas.');
-  const db=await load(s);await s.client.settings({...db.settings,newSheetDefaults:{attributes,newSkills},defaultGods:Object.fromEntries(entries)});return load(s);
+  const db=await load(s),passives=defaults?.passives??db.settings.recognizedPassives??{};
+  if(!passives||typeof passives!=='object'||Array.isArray(passives)||Object.entries(passives).length>100||Object.entries(passives).some(([name,text])=>!name.trim()||name.length>80||typeof text!=='string'||text.length>10000))throw new Error('Passivas de reconhecimento inválidas.');
+  await s.client.settings({...db.settings,newSheetDefaults:{attributes,newSkills},defaultGods:Object.fromEntries(entries),recognizedPassives:passives});return load(s);
  });
  handle('db:update-skill-catalog',async(event,skills)=>{
   const s=session(event);if(s.client.user.role!=='admin')throw new Error('Somente a mestre pode cadastrar perícias.');

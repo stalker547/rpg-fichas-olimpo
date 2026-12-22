@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { readAbilityTable } = require('./ocr-table');
 const { SqliteStorage } = require('./storage');
 const {exportStyle,importStyle}=require('./appearance-style');
+const RpgRules=require('./src/rpg-rules');
 
 const APP_ROOT = __dirname;
 const EXEC_ROOT = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirname(app.getPath('exe')) : APP_ROOT);
@@ -283,17 +284,27 @@ function changesBetween(before, after) {
   const a = flatten(before || {});
   const b = flatten(after || {});
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].filter(k => a[k] !== b[k]).map(k => {
-    const change = { field: k, before: a[k] ?? '', after: b[k] ?? '' };
-    const indexed = k.match(/^(skills|learning|quests|abilities|creations|ideas|milestones|receptacles)\[(\d+)\]\./);
-    if (indexed) {
-      const previous=before?.[indexed[1]]?.[Number(indexed[2])], next=after?.[indexed[1]]?.[Number(indexed[2])];
-      change.itemName=(previous?.id&&next?.id&&previous.id!==next.id?previous.name:next?.name)||previous?.name||'';
-    }
-    const job = k.match(/^backpack\.jobs\[(\d+)\]\./);
-    if (job) change.itemName = before?.backpack?.jobs?.[Number(job[1])]?.name || after?.backpack?.jobs?.[Number(job[1])]?.name || '';
-    return change;
-  });
+  const groups=['skills','learning','quests','abilities','creations','ideas','milestones','receptacles','backpack.jobs'];
+  const indexed=key=>groups.some(group=>key.startsWith(`${group}[`));
+  const changes=[...keys].filter(key=>!indexed(key)&&a[key]!==b[key]).map(field=>({field,before:a[field]??'',after:b[field]??''}));
+  const rows=(object,group)=>group.split('.').reduce((value,key)=>value?.[key],object)||[];
+  const identity=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').replace(/[^a-z0-9]/g,'');
+  for(const group of groups){
+    const previous=rows(before,group),next=rows(after,group),used=new Set();
+    const compare=(oldItem,newItem,index)=>{
+      const oldValues=flatten(oldItem||{}),newValues=flatten(newItem||{}),name=newItem?.name||oldItem?.name||'';
+      for(const key of new Set([...Object.keys(oldValues),...Object.keys(newValues)]))if(oldValues[key]!==newValues[key])changes.push({field:`${group}[${index}].${key}`,before:oldValues[key]??'',after:newValues[key]??'',itemName:name});
+    };
+    previous.forEach((item,index)=>{
+      let match=-1;
+      if(item?.id)match=next.findIndex((candidate,position)=>!used.has(position)&&candidate?.id===item.id);
+      if(match<0&&identity(item?.name))match=next.findIndex((candidate,position)=>!used.has(position)&&identity(candidate?.name)===identity(item.name)&&(!item?.id||!candidate?.id));
+      if(match<0){compare(item,null,index);return}
+      used.add(match);compare(item,next[match],match);
+    });
+    next.forEach((item,index)=>{if(!used.has(index))compare(null,item,index)});
+  }
+  return changes;
 }
 
 function safeName(name) {
@@ -469,7 +480,7 @@ ipcMain.handle('auth:login', (event, data) => {
   }
 });
 ipcMain.handle('auth:logout', event => { sessions.delete(event.sender.id);return true; });
-ipcMain.handle('app:reload-view', event => {const sender=event.sender;setImmediate(()=>{if(!sender.isDestroyed())sender.reload()});return true});
+ipcMain.handle('app:reload-view', event => {const sender=event.sender;setImmediate(()=>{if(LOCAL_MODE){app.relaunch({args:process.argv.slice(1)});app.exit(0)}else if(!sender.isDestroyed())sender.reload()});return true});
 ipcMain.handle('auth:change-password', (event, data) => {const db=readDb(),user=sessionUser(event,db),current=String(data?.currentPassword||''),next=String(data?.newPassword||'');if(!passwordMatches(current,user))throw new Error('A senha atual está incorreta.');if(next.length<4)throw new Error('A nova senha precisa ter pelo menos 4 caracteres.');const record=passwordRecord(next);user.passwordSalt=record.salt;user.passwordHash=record.hash;writeDb(db);return true;});
 ipcMain.handle('auth:update-appearance', (event, appearance) => {
   const db=readDb(),user=sessionUser(event,db),colors=['bg','bg2','panel','panel2','sidebar','input','line','accent','accent2','text','muted','gold','danger','toast','toastError','dirtyBar','notification'],next={...(user.appearance||{})};
@@ -606,7 +617,9 @@ ipcMain.handle('db:update-new-sheet-defaults', (event, defaults) => {
   const entries=Object.entries(defaults?.gods||{}).map(([name,value])=>[String(name).trim(),Number(value)]);
   if(!Number.isSafeInteger(attributes)||attributes<0||attributes>1000||!Number.isSafeInteger(newSkills)||newSkills<0||newSkills>1000)throw new Error('Informe pontos iniciais entre 0 e 1000.');
   if(entries.length>100||entries.some(([name,value])=>!name||name.length>80||!Number.isFinite(value))||new Set(entries.map(([name])=>normalizeUsername(name))).size!==entries.length)throw new Error('Informe nomes de deuses únicos e afinidades numéricas.');
-  db.settings.newSheetDefaults={attributes,newSkills};db.settings.defaultGods=Object.fromEntries(entries);
+  const passives=defaults?.passives??db.settings.recognizedPassives??{};
+  if(!passives||typeof passives!=='object'||Array.isArray(passives)||Object.entries(passives).length>100||Object.entries(passives).some(([name,text])=>!name.trim()||name.length>80||typeof text!=='string'||text.length>10000))throw new Error('Passivas de reconhecimento inválidas.');
+  db.settings.newSheetDefaults={attributes,newSkills};db.settings.defaultGods=Object.fromEntries(entries);db.settings.recognizedPassives=passives;
   writeDb(db);return visibleDb(db,admin);
 });
 ipcMain.handle('db:update-skill-catalog', (event, skills) => {
@@ -646,6 +659,7 @@ ipcMain.handle('db:save-character', (event, character, settings) => {
   if(user.role!=='admin'&&before&&String(character.tableId||'')!==String(before.tableId||''))throw new Error('Somente a mestre pode alterar a mesa do personagem.');
   if(user.role!=='admin'&&Boolean(character.archived)!==Boolean(before?.archived))throw new Error('Apenas a mestre pode engavetar ou restaurar fichas.');
   if(user.role!=='admin'&&before&&Boolean(character.txtPasteBlocked)!==Boolean(before.txtPasteBlocked))throw new Error('Somente a mestre pode bloquear ou liberar Colar TXT.');
+  if(user.role!=='admin'&&before&&JSON.stringify(RpgRules.capacities(character))!==JSON.stringify(RpgRules.capacities(before)))throw new Error('Somente a mestre pode alterar a capacidade da corrente ou da caixa.');
   if(user.role!=='admin')for(const idea of character.ideas||[]){const previous=(before?.ideas||[]).find(item=>item.id&&item.id===idea.id),oldStatus=previous?.status||'Rascunho',newStatus=idea.status||'Rascunho';if(previous&&oldStatus===newStatus)continue;if(!previous&&['Rascunho','Pedido para a mestre'].includes(newStatus))continue;if(previous&&['Rascunho','Pedido para a mestre','Recusada'].includes(oldStatus)&&['Rascunho','Pedido para a mestre'].includes(newStatus))continue;if(previous&&oldStatus==='Aprovada'&&newStatus==='Em desenvolvimento'&&Number(previous.initialRequirement)>0)continue;throw new Error('Somente a mestre pode aprovar ou recusar uma ideia de habilidade.');}
   character.ownerUserId=user.role==='admin'?(character.ownerUserId||user.id):user.id;
   const solosOwnerId=character.ownerUserId||user.id;
