@@ -93,13 +93,13 @@ module.exports=function installOnline({ipcMain,net,dialog,shell,clipboard,native
  }
  handle('db:save-character',async(event,input,settings)=>{
   const s=session(event);let character=structuredClone(input);
-  if(s.client.user.role==='player'){const current=s.snapshot?.characters.find(item=>item.id===character.id);if(current&&Boolean(character.txtPasteBlocked)!==Boolean(current.txtPasteBlocked))throw new Error('Somente a mestre pode bloquear ou liberar Colar TXT.');if(current&&JSON.stringify(require('./src/rpg-rules').capacities(character))!==JSON.stringify(require('./src/rpg-rules').capacities(current)))throw new Error('Somente a mestre pode alterar a capacidade da corrente ou da caixa.');if(current?.txtPasteBlocked&&character.changeSource==='txt-import')throw new Error('A mestre bloqueou Colar TXT para esta ficha.')}
+  if(s.client.user.role==='player'){const current=s.snapshot?.characters.find(item=>item.id===character.id);if(current&&Boolean(character.txtPasteBlocked)!==Boolean(current.txtPasteBlocked))throw new Error('Somente a mestre pode bloquear ou liberar Colar TXT.');if(current&&JSON.stringify(require('./src/rpg-rules').capacities(character))!==JSON.stringify(require('./src/rpg-rules').capacities(current)))throw new Error('Somente a mestre pode alterar a capacidade da corrente ou da caixa.');if(current&&(Number(character.backpack?.capacityMultiplier)===2)!==(Number(current.backpack?.capacityMultiplier)===2))throw new Error('Somente a mestre pode alterar o espaço da mochila.');if(current?.txtPasteBlocked&&character.changeSource==='txt-import')throw new Error('A mestre bloqueou Colar TXT para esta ficha.')}
   fs.mkdirSync(DATA_ROOT,{recursive:true});
   const pendingFile=path.join(DATA_ROOT,`pending-online-${s.client.user.id}-${String(character.id).replace(/[^a-zA-Z0-9_-]/g,'_')}.json`);
   fs.writeFileSync(pendingFile,JSON.stringify({savedAt:new Date().toISOString(),character,settings}),'utf8');
   let before=s.versions?.get(`${character.id}:${character._remoteVersion}`)||s.snapshot?.characters.find(c=>c.id===character.id),changes,row;
   for(let attempt=0;attempt<3;attempt++){
-   if(character._remoteVersion&&before){const latest=await s.client.character(character.id);if(latest._remoteVersion!==character._remoteVersion){character=mergeCharacter(before,character,latest,{preferRemote:s.client.user.role==='player'?['receptacleCapacity']:[]});before=latest}}
+   if(character._remoteVersion&&before){const latest=await s.client.character(character.id);if(latest._remoteVersion!==character._remoteVersion){character=mergeCharacter(before,character,latest,{preferRemote:s.client.user.role==='player'?['receptacleCapacity','backpack.capacityMultiplier']:[]});before=latest}}
    changes=changesBetween(before,character);
    character.history=structuredClone(before?.history||character.history||[]);if(changes.length)character.history.unshift({id:require('node:crypto').randomUUID(),at:new Date().toISOString(),note:character.changeNote||'Alteração manual',changes,userName:s.client.user.name,userId:s.client.user.id,userRole:s.client.user.role});
    if(character._remoteVersion)await uploadPaths(s,character.id,character);

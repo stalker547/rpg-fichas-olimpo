@@ -235,3 +235,6 @@ body{background-image:radial-gradient(circle at 80% 0,color-mix(in srgb,var(--gr
 .resource-counter button,.appearance-background-preview,.photo-preview{border-color:var(--line)}
 .photo-circle-guide span{color:var(--green2)}
 .idea-details>.form-grid.three,.new-ability-dialog .form-grid.three{align-items:start}
+
+.backpack-capacity{min-width:190px;max-width:240px}.backpack-capacity select{width:100%}
+.receptacle-capacity-controls{margin:0 0 28px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
